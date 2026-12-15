@@ -134,7 +134,7 @@ export default function Capture() {
         const { url } = await storage.upload(pages[i].blob, `scan-${Date.now()}-${i + 1}.jpg`, { private: true })
         urls.push(url)
       }
-      const id = `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+      const id = crypto.randomUUID()
       await db.insert(
         'documents',
         { title: title.trim() || defaultTitle(), pages: urls, pageCount: urls.length, thumb: urls[0] || '' },
