@@ -1,0 +1,81 @@
+@import url('https://fonts.googleapis.com/css2?family=Readex+Pro:wght@300;400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body {
+  overscroll-behavior: none;
+}
+
+:root {
+  --color-bg: 12 11 9;
+  --color-primary: 236 178 78;
+  --color-secondary: 76 122 104;
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+html {
+  scrollbar-width: none;
+  -webkit-tap-highlight-color: transparent;
+}
+::-webkit-scrollbar { display: none; }
+
+body {
+  color: #EDE7DC;
+  font-family: 'IBM Plex Sans Arabic', ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.u-display {
+  font-family: 'Readex Pro', 'IBM Plex Sans Arabic', ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.015em;
+}
+
+@layer components {
+  .card {
+    @apply rounded-3xl border border-white/10 bg-[#14120E];
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl bg-primary px-5 py-3 text-[15px] font-semibold text-[#1B1405] transition active:scale-[0.98] hover:brightness-105 disabled:opacity-50 disabled:active:scale-100;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl border border-white/10 px-4 py-3 text-sm font-medium text-[#EDE7DC]/85 transition active:scale-[0.98] hover:bg-white/5 disabled:opacity-40;
+  }
+  .chip {
+    @apply rounded-full border border-white/10 px-4 py-2 text-[13px] font-medium text-[#EDE7DC]/70 transition active:scale-95;
+  }
+  .chip-on {
+    @apply border-primary/60 bg-primary/15 text-primary;
+  }
+}
+
+@keyframes scanline {
+  0% { top: 0%; opacity: 0.15; }
+  50% { opacity: 0.9; }
+  100% { top: 100%; opacity: 0.15; }
+}
+.animate-scanline { animation: scanline 3.2s ease-in-out infinite alternate; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.reveal { animation: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+@keyframes pulse-ring {
+  0% { transform: scale(0.92); opacity: 0.7; }
+  70% { transform: scale(1.18); opacity: 0; }
+  100% { transform: scale(1.18); opacity: 0; }
+}
+.shutter-ring::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
+  border: 1px solid rgb(236 178 78 / 0.55);
+  animation: pulse-ring 2.6s ease-out infinite;
+}
