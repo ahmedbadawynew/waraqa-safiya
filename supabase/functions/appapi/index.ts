@@ -472,7 +472,7 @@ async function authSignUp(req: Request, body: Record<string, string>): Promise<R
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response("ok", { status: 204, headers: CORS });
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...CORS, "Access-Control-Max-Age": "86400" } });
   const url = new URL(req.url);
   try {
     let act = url.pathname.replace(/^\/+/, "");
