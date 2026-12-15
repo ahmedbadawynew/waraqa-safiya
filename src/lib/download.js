@@ -101,7 +101,7 @@ async function mintProxyUrl(target, filename) {
   if (!res.ok) await throwFromResponse(res, 'Could not prepare download', 'file-token')
   const { proxyPath } = await res.json()
   const base = isNativeShell() && API_BASE ? API_BASE : window.location.origin
-  return base + proxyPath
+  return /^https?:\/\//.test(proxyPath) ? proxyPath : base + proxyPath
 }
 
 export const download = {
