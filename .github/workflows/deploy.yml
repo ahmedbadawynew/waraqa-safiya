@@ -23,6 +23,7 @@ jobs:
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
           VITE_API_BASE: https://ugubqozfhyfghcmrkpnj.supabase.co/functions/v1/appapi
+          VITE_PROJECT_ID: 6d4d1e78-c1b6-440f-abc0-dcc0a8407a50
           VITE_SUPABASE_URL: https://ugubqozfhyfghcmrkpnj.supabase.co
           VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVndWJxb3pmaHlmZ2hjbXJrcG5qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczMzQ5MDYsImV4cCI6MjExMjkxMDkwNn0.qN89BMknlZ43xkkkBYX85HiWN-2VuB7TsgZFQcPeMZU
           VITE_CREDENTIALS_FRAME: '0'
