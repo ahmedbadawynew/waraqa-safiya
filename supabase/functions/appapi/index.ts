@@ -436,10 +436,15 @@ async function serveFile(req: Request, url: URL): Promise<Response> {
     headers: { apikey: SK, Authorization: `Bearer ${SK}` },
   });
   if (!r.ok) return j(404, { error: "not found" });
-  const name = (url.searchParams.get("name") || p.split("/").pop() || "file").replace(/"/g, "");
+  // HTTP headers are ByteStrings: any non-ASCII byte in a filename (Arabic
+  // document titles are the norm here) throws "Value is not a valid
+  // ByteString" and 500s the whole download. Keep an ASCII fallback plus the
+  // RFC 5987 filename* form, which carries real Unicode names.
+  const rawName = (url.searchParams.get("name") || p.split("/").pop() || "file").replace(/["\\\u0000-\u001F]/g, "");
+  const asciiName = (rawName.replace(/[^\x20-\x7E]/g, "").trim() || "file").slice(0, 120);
   return new Response(r.body, {
     status: 200,
-    headers: { ...CORS, "Content-Type": r.headers.get("content-type") || "application/octet-stream", "Content-Disposition": `attachment; filename="${name}"` },
+    headers: { ...CORS, "Content-Type": r.headers.get("content-type") || "application/octet-stream", "Content-Disposition": `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(rawName)}` },
   });
 }
 
