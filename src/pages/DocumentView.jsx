@@ -86,7 +86,14 @@ export default function DocumentView() {
         await download.saveImage(pages[i], `${safeName(doc.title)}-${i + 1}.jpg`)
       }
     } catch (e) {
-      setError('تعذّر تنزيل الصور، جرّبي تاني.')
+      // A download that dies with no status is the connection itself (timeout
+      // or drop mid-fetch), not the app: say that, so the retry reads as
+      // "wait for a steadier link" rather than "the app broke".
+      if (!e.status && (e.code === 'TIMEOUT' || e.code === 'NETWORK')) {
+        setError('الاتصال بطيء أو انقطع أثناء التنزيل. جرّبي تاني لما تثبت الشبكة.')
+      } else {
+        setError('تعذّر تنزيل الصور، جرّبي تاني.')
+      }
     } finally {
       setBusy('')
     }

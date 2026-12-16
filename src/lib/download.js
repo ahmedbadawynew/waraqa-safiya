@@ -21,8 +21,10 @@ import { absorbSessionRenewal } from './_session-expiry.js'
 const ENV = (typeof import.meta !== 'undefined' && import.meta.env) || {}
 const API_BASE = ENV.VITE_API_BASE || ''
 const PROJECT_ID = ENV.VITE_PROJECT_ID
-// Pulling the file bytes same-origin: a large PDF on a slow connection.
-const FILE_FETCH_TIMEOUT_MS = 120_000
+// Pulling the file bytes same-origin: a scan-sized image or a large PDF on a
+// slow mobile link (a 300 KB scan at ~1 KB/s needs about five minutes), so the
+// cap is generous rather than snappy.
+const FILE_FETCH_TIMEOUT_MS = 300_000
 
 const isIOS = () =>
   /iPad|iPhone|iPod/.test(navigator.userAgent) ||
