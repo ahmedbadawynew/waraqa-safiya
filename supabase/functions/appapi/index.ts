@@ -9,7 +9,10 @@ const BUCKET = "app-files";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-whacka-uid, x-whacka-device, x-whacka-admin, x-whacka-gate, x-whacka-preview",
+    // x-whacka-keepalive MUST be allowed: docs.* sends it, and a preflight
+  // that does not allow a requested header makes the browser kill the
+  // request client-side (it surfaces as a network error, never a server one).
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-whacka-uid, x-whacka-device, x-whacka-admin, x-whacka-gate, x-whacka-preview, x-whacka-keepalive",
   "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
 };
 
