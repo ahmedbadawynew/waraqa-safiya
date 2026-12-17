@@ -233,7 +233,11 @@ async function dataRoutes(req: Request): Promise<Response> {
 }
 
 async function storeBytes(bytes: Uint8Array, scope: string, filename: string, mime: string): Promise<string> {
-  const safe = filename.replace(/[^\w.\-\u0600-\u06FF]+/g, "_").slice(0, 120) || "file.bin";
+  // Storage (S3-backed) rejects non-ASCII object keys with InvalidKey, and
+  // Arabic document titles are the norm here. Keep the STORED key pure ASCII
+  // (timestamp + random keep it unique); the real name travels only through
+  // downloads, where serve's RFC 5987 Content-Disposition carries it.
+  const safe = filename.replace(/[^\w.\-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").slice(0, 120) || "file.bin";
   const path = `${scope}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safe}`;
   const up = await fetch(`${URL_}/storage/v1/object/${BUCKET}/${path.split("/").map(enc).join("/")}`, {
     method: "POST",
@@ -401,7 +405,9 @@ async function docsPdf(req: Request): Promise<Response> {
     const pdf = buildImagesPdf(imgs);
     const owner = uidFrom(req, {});
     const path = await storeBytes(pdf, owner, String(body.filename || "document.pdf"), "application/pdf");
-    return j(200, { url: `${URL_}/storage/v1/object/public/${BUCKET}/${path}` });
+    // docs.* returns the SDK file ref the client expects; keep url as a
+    // convenience for anything that wants a direct link.
+    return j(200, { bucket: BUCKET, path, filename: String(body.filename || "document.pdf"), sizeBytes: pdf.length, url: `${URL_}/storage/v1/object/public/${BUCKET}/${path}` });
   } catch (e) {
     return j(500, { error: e instanceof Error ? e.message : "pdf error" });
   }
@@ -413,6 +419,8 @@ async function fileToken(req: Request): Promise<Response> {
     const u = String(body.url || "");
     const m = u.match(/\/storage\/v1\/object\/(?:public|authenticated)\/([^/]+)\/(.+)$/);
     let path: string | null = m && m[1] === BUCKET ? decodeURIComponent(m[2]) : null;
+    // A file ref from docs.* carries { bucket, path } instead of a URL.
+    if (!path && body.bucket === BUCKET && typeof body.path === "string" && body.path) path = body.path;
     if (!path) {
       if (!/^https?:\/\//.test(u)) return j(400, { error: "url required" });
       const r = await fetch(u);
