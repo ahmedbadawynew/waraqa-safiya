@@ -147,7 +147,6 @@ export default function DocumentView() {
       setError(`اتحفظت ${saved} من ${pages.length} صور — جرّبي تاني للباقي.`)
     }
   }
-  }
 
   async function saveRename() {
     const next = titleDraft.trim()
