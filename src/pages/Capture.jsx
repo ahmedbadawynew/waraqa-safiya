@@ -14,6 +14,8 @@ import {
   Trash2,
   CreditCard,
   RotateCcw,
+  Wand2,
+  FileDown,
 } from 'lucide-react'
 import { db } from '../lib/db'
 import { docs } from '../lib/docs'
@@ -29,8 +31,10 @@ import {
   warpCanvas,
   filterCanvas,
   MAX_RAW,
+  FILTERS,
 } from '../hooks/scan'
 import { defaultTitle, pagesLabel } from '../hooks/format'
+import { download } from '../lib/download'
 
 export default function Capture() {
   const { pages, mode, card } = useScanSession()
@@ -49,6 +53,13 @@ export default function Capture() {
   const [title, setTitle] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [pendingCard, setPendingCard] = useState(null) // card shot waiting on its enhance sheet
+  const [cardFilter, setCardFilter] = useState('auto')
+  const [finishOpen, setFinishOpen] = useState(false) // document finish: filter + save choice
+  const [finishFilter, setFinishFilter] = useState('auto')
+  const [applying, setApplying] = useState(false)
+  const cardPreviewRef = useRef(null)
+  const finishPreviewRef = useRef(null)
 
   // After "إضافة صفحة" the editor sends the user back here to shoot the next
   // page of the same document: open the camera for them right away.
@@ -61,6 +72,52 @@ export default function Capture() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Live preview for the card enhance sheet.
+  useEffect(() => {
+    if (!pendingCard) return
+    const t = setTimeout(() => {
+      try {
+        const filtered = filterCanvas(pendingCard.warped, cardFilter)
+        const c = cardPreviewRef.current
+        if (c) {
+          c.width = filtered.width
+          c.height = filtered.height
+          const ctx = c.getContext('2d')
+          ctx.fillStyle = '#fff'
+          ctx.fillRect(0, 0, c.width, c.height)
+          ctx.drawImage(filtered, 0, 0)
+        }
+      } catch (e) {
+        /* keep the last preview */
+      }
+    }, 40)
+    return () => clearTimeout(t)
+  }, [pendingCard, cardFilter])
+
+  // Live preview for the finish sheet (first page, filter applies to all).
+  useEffect(() => {
+    if (!finishOpen) return
+    const src = pages[0] && pages[0].rawCanvas
+    if (!src) return
+    const t = setTimeout(() => {
+      try {
+        const filtered = filterCanvas(src, finishFilter)
+        const c = finishPreviewRef.current
+        if (c) {
+          c.width = filtered.width
+          c.height = filtered.height
+          const ctx = c.getContext('2d')
+          ctx.fillStyle = '#fff'
+          ctx.fillRect(0, 0, c.width, c.height)
+          ctx.drawImage(filtered, 0, 0)
+        }
+      } catch (e) {
+        /* keep the last preview */
+      }
+    }, 40)
+    return () => clearTimeout(t)
+  }, [finishOpen, finishFilter, pages])
 
   // The camera stays off until it is needed: the page opens without touching
   // getUserMedia (no permission prompt, no camera light, no battery drain).
@@ -104,11 +161,21 @@ export default function Capture() {
     }
   }
 
-  async function processCardShot(srcCanvas) {
+  function fallbackCorners(scaled) {
+    const dx = scaled.width * 0.02
+    const dy = scaled.height * 0.02
+    return [
+      { x: dx, y: dy },
+      { x: scaled.width - dx, y: dy },
+      { x: scaled.width - dx, y: scaled.height - dy },
+      { x: dx, y: scaled.height - dy },
+    ]
+  }
+
+  function cardShotCanvas(srcCanvas) {
     // Card shots are landscape by design: crop the middle of the frame to the
-    // card's 85.6 x 54 ratio, straighten and brighten automatically, then file
-    // the shot into the next free side — no detour through the corner editor,
-    // so the flow is: front -> back -> save.
+    // card's 85.6 x 54 ratio and straighten. The filter comes later — the user
+    // picks it on the enhance sheet before the shot files into a side.
     const target = 85.6 / 54
     const w = srcCanvas.width
     const h = srcCanvas.height
@@ -124,32 +191,90 @@ export default function Capture() {
       .drawImage(srcCanvas, Math.round((w - cw) / 2), Math.round((h - ch) / 2), cw, ch, 0, 0, cw, ch)
     const scaled = imageToCanvas(cropped, MAX_RAW)
     let corners = detectCorners(scaled)
-    if (!corners) {
-      const dx = scaled.width * 0.02
-      const dy = scaled.height * 0.02
-      corners = [
-        { x: dx, y: dy },
-        { x: scaled.width - dx, y: dy },
-        { x: scaled.width - dx, y: scaled.height - dy },
-        { x: dx, y: scaled.height - dy },
-      ]
-    }
+    if (!corners) corners = fallbackCorners(scaled)
     let warped = scaled
     try {
       warped = warpCanvas(scaled, corners)
     } catch (e) {
       /* keep the plain crop if straightening fails */
     }
-    const filtered = filterCanvas(warped, 'auto')
+    return warped
+  }
+
+  async function autoPageCanvas(srcCanvas) {
+    // Document shots run the same automatic pipeline the card got: detect the
+    // edges and straighten, no detour through the corner editor. Returns the
+    // straightened, still-unfiltered canvas.
+    const scaled = imageToCanvas(srcCanvas, MAX_RAW)
+    let corners = detectCorners(scaled)
+    if (!corners) corners = fallbackCorners(scaled)
+    let warped = scaled
+    try {
+      warped = warpCanvas(scaled, corners)
+    } catch (e) {
+      /* keep the plain capture if straightening fails */
+    }
+    return warped
+  }
+
+  async function pageFromCanvas(warped, filter) {
+    const filtered = filterCanvas(warped, filter)
     const blob = await canvasToBlob(filtered, 0.9)
     const thumbUrl = canvasToDataUrl(filtered, 320, 0.72)
-    const page = {
-      id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    return {
+      id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       blob,
       url: URL.createObjectURL(blob),
       thumbUrl,
+      rawCanvas: warped,
     }
-    return scanSession.addPage(page)
+  }
+
+  async function cardTrueSizeBlob(page) {
+    // "الحجم الطبيعي": the card's real dimensions (85.6 x 54 mm) at print
+    // resolution — 300 DPI gives 1011 x 638 px.
+    try {
+      const bmp = await createImageBitmap(page.blob)
+      const c = createCanvas(1011, 638)
+      const ctx = c.getContext('2d')
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, 1011, 638)
+      ctx.drawImage(bmp, 0, 0, 1011, 638)
+      if (bmp.close) bmp.close()
+      return await canvasToBlob(c, 0.92)
+    } catch (e) {
+      return page.blob
+    }
+  }
+
+  async function confirmCardShot() {
+    if (!pendingCard) return
+    try {
+      const page = await pageFromCanvas(pendingCard.warped, cardFilter)
+      const went = scanSession.addPage(page)
+      setPendingCard(null)
+      setNotice(went === 'back' ? 'تمام! الاتنين جاهزين — اضغط حفظ البطاقة.' : 'اتضاح الوش ✅ دلوقتي صوّري الضهر.')
+    } catch (e) {
+      setNotice('تعذّر تجهيز الصورة، جرّبي تاني.')
+    }
+  }
+
+  async function confirmFinish() {
+    if (!pages.length || applying) return
+    setApplying(true)
+    try {
+      const rebuilt = []
+      for (const p of pages) {
+        rebuilt.push(p.rawCanvas ? await pageFromCanvas(p.rawCanvas, finishFilter) : p)
+      }
+      scanSession.setPages(rebuilt)
+      setFinishOpen(false)
+      openSave()
+    } catch (e) {
+      setNotice('تعذّر تحسين الصفحات، جرّبي تاني.')
+    } finally {
+      setApplying(false)
+    }
   }
 
   function openEditor(canvas) {
@@ -175,10 +300,15 @@ export default function Capture() {
       const frame = createCanvas(v.videoWidth, v.videoHeight)
       frame.getContext('2d').drawImage(v, 0, 0)
       if (mode === 'card') {
-        const went = await processCardShot(frame)
-        setNotice(went === 'back' ? 'تمام! الاتنين جاهزين — اضغط حفظ في الأسفل.' : 'اتصوّر الوش ✅ دلوك صوّر الضهر.')
+        // The shot goes straight to its enhance sheet: the user picks the
+        // filter, then it files into the next free side.
+        setCardFilter('auto')
+        setPendingCard({ warped: cardShotCanvas(frame) })
       } else {
-        openEditor(imageToCanvas(frame, MAX_RAW))
+        const warped = await autoPageCanvas(frame)
+        const page = await pageFromCanvas(warped, 'auto')
+        scanSession.addPage(page)
+        setNotice(`تمام! المستند بقى ${pagesLabel(pages.length + 1)} — صوّر الصفحة اللي بعدها أو اضغط إنهاء.`)
       }
     } catch (e) {
       setNotice('مش قادرين نلتقط الصورة، جرّبي تاني.')
@@ -201,8 +331,8 @@ export default function Capture() {
     try {
       const img = await loadImageFile(file)
       if (mode === 'card') {
-        const went = await processCardShot(img)
-        setNotice(went === 'back' ? 'تمام! الاتنين جاهزين — اضغط حفظ في الأسفل.' : 'اتصوّر الوش ✅ دلوك صوّر الضهر.')
+        setCardFilter('auto')
+        setPendingCard({ warped: cardShotCanvas(img) })
       } else {
         openEditor(imageToCanvas(img, MAX_RAW))
       }
@@ -210,6 +340,42 @@ export default function Capture() {
       setNotice('تعذّر فتح الصورة، جرّبي صورة تانية.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function saveDocumentImages() {
+    if (saving || !pages.length) return
+    setSaving(true)
+    setSaveError('')
+    try {
+      const urls = []
+      for (let i = 0; i < pages.length; i++) {
+        const { url } = await storage.upload(pages[i].blob, `scan-${Date.now()}-${i + 1}.jpg`, { private: true })
+        urls.push(url)
+      }
+      const id = crypto.randomUUID()
+      await db.insert(
+        'documents',
+        { title: title.trim() || defaultTitle(), pages: urls, pageCount: urls.length, thumb: urls[0] || '' },
+        id,
+      )
+      scanSession.reset()
+      setModalOpen(false)
+      // "حفظ صور": every page of this document lands on the device as its own
+      // image file.
+      const name = (title.trim() || defaultTitle()).replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 60) || 'مستند'
+      try {
+        for (let i = 0; i < urls.length; i++) {
+          await download.saveImage(urls[i], `${name}-${i + 1}.jpg`)
+        }
+      } catch (e) {
+        /* the document is saved; single images can be downloaded from its page */
+      }
+      navigate(`/doc/${id}`, { replace: true })
+    } catch (err) {
+      setSaveError(err && err.say ? err.say : 'تعذّر حفظ الصور، جرّبي تاني.')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -237,9 +403,25 @@ export default function Capture() {
         { title: title.trim() || defaultTitle(), pages: urls, pageCount: urls.length, thumb: urls[0] || '' },
         id,
       )
+      // "حفظ PDF" delivers a real PDF file: generate it now from the same
+      // uploaded pages and store it on the document.
+      try {
+        const safeName = (title.trim() || defaultTitle()).replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 60) || 'مستند'
+        const pdf = await docs.pdf(
+          {
+            title: title.trim() || defaultTitle(),
+            dir: 'rtl',
+            pages: urls.map((u) => ({ sections: [{ type: 'image', url: u }] })),
+          },
+          { filename: `${safeName}.pdf` },
+        )
+        await db.update('documents', id, { pdf })
+      } catch (e) {
+        /* the document itself is saved; its PDF can still be generated later */
+      }
       scanSession.reset()
       setModalOpen(false)
-      navigate(`/doc/${id}`)
+      navigate(`/doc/${id}`, { replace: true })
     } catch (err) {
       setSaveError(err && err.say ? err.say : 'تعذّر حفظ المستند، جرّبي تاني.')
     } finally {
@@ -255,7 +437,10 @@ export default function Capture() {
     try {
       const urls = []
       for (const side of ['front', 'back']) {
-        const { url } = await storage.upload(card[side].blob, `card-${side}-${Date.now()}.jpg`, { private: true })
+        // Stored at the card's natural size (85.6 x 54 mm at 300 DPI) so the
+        // saved images come out true size, same as the PDF.
+        const blob = await cardTrueSizeBlob(card[side])
+        const { url } = await storage.upload(blob, `card-${side}-${Date.now()}.jpg`, { private: true })
         urls.push(url)
       }
       // The card PDF is generated on the server from the SAME images, placed at
@@ -276,7 +461,7 @@ export default function Capture() {
       )
       scanSession.reset()
       setModalOpen(false)
-      navigate(`/doc/${id}`)
+      navigate(`/doc/${id}`, { replace: true })
     } catch (err) {
       setSaveError(err && err.say ? err.say : 'تعذّر إنشاء البطاقة، جرّبي تاني.')
     } finally {
@@ -294,25 +479,14 @@ export default function Capture() {
       <div className="mx-auto w-full max-w-6xl px-4 md:px-8 pt-6">
         <div className="reveal">
           <p className="text-[11px] font-medium tracking-[0.25em] text-primary/70">الماسح</p>
-          <h1 className="u-display mt-1 text-2xl md:text-3xl font-semibold">امسحي ورقتك</h1>
+          <h1 className="u-display mt-1 text-2xl md:text-3xl font-semibold">
+            {mode === 'card' ? 'امسحي بطاقتك' : 'امسحي ورقتك'}
+          </h1>
           <p className="mt-1 text-sm text-[#EDE7DC]/50">
-            صوّري الورقة، التطبيق يكشف الحواف ويصحّح الميل ويطلع المستند زي السكانر.
+            {mode === 'card'
+              ? 'صوّري الوش وبعده الضهر — وبعد كل صورة تختارين نمط التحسين.'
+              : 'صوّري الورقة، التطبيق يكشف الحواف ويصحّح الميل ويطلع المستند زي السكانر.'}
           </p>
-
-          <div className="mt-4 inline-flex rounded-2xl border border-white/10 bg-black/30 p-1">
-            <button
-              onClick={() => scanSession.setMode('pages')}
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[12px] font-medium transition ${mode !== 'card' ? 'bg-primary/15 text-primary' : 'text-[#EDE7DC]/50 hover:text-[#EDE7DC]/80'}`}
-            >
-              <FileText size={14} /> مستند عادي
-            </button>
-            <button
-              onClick={() => scanSession.setMode('card')}
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[12px] font-medium transition ${mode === 'card' ? 'bg-primary/15 text-primary' : 'text-[#EDE7DC]/50 hover:text-[#EDE7DC]/80'}`}
-            >
-              <CreditCard size={14} /> بطاقة (وش وضهر)
-            </button>
-          </div>
         </div>
 
         <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_340px]">
@@ -449,7 +623,7 @@ export default function Capture() {
                   </span>
                 </div>
                 <p className="mt-2 text-[12px] leading-relaxed text-[#EDE7DC]/45">
-                  صوّري وش البطاقة وبعدين ضهرها — هيتطلعوا فوق بعض في ملف PDF بحجم البطاقة الحقيقي (85.6 × 54 مم) وبجودة عالية. الصورة الجاية هتتحط في: <span className="text-primary/90">{nextSide}</span>.
+                  صوّري وش البطاقة وبعدين ضهرها — بعد كل صورة تختارين نمط التحسين، والصور بتتحفظ بحجم البطاقة الطبيعي (85.6 × 54 مم). الصورة الجاية هتتحط في: <span className="text-primary/90">{nextSide}</span>.
                 </p>
                 <div className="mt-3 space-y-2">
                   {['front', 'back'].map((side) => {
@@ -482,7 +656,7 @@ export default function Capture() {
                 </div>
                 {cardReady && (
                   <button onClick={openSave} className="btn-primary mt-3 w-full">
-                    <Check size={17} /> إنشاء البطاقة
+                    <Check size={17} /> حفظ البطاقة
                   </button>
                 )}
               </div>
@@ -521,9 +695,23 @@ export default function Capture() {
                       </div>
                     ))}
                   </div>
-                  <button onClick={openSave} className="btn-primary mt-3 w-full">
-                    <Check size={17} /> إنشاء المستند
-                  </button>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      onClick={startCamera}
+                      className="btn-ghost flex-1 !text-[13px]"
+                    >
+                      <Camera size={16} /> إضافة ورقة
+                    </button>
+                    <button
+                      onClick={() => {
+                        setFinishFilter('auto')
+                        setFinishOpen(true)
+                      }}
+                      className="btn-primary flex-1 !text-[13px]"
+                    >
+                      <Check size={16} /> إنهاء
+                    </button>
+                  </div>
                   <button
                     onClick={() => scanSession.clearPages()}
                     className="mt-2 w-full py-2 text-center text-[12px] text-[#EDE7DC]/40 hover:text-[#EDE7DC]/70"
@@ -545,7 +733,7 @@ export default function Capture() {
                 <li>• حطّي الورقة على سطح غامق ولونها فاتح — الحواف تبان أحسن.</li>
                 <li>• قرّبي الكاميرا لحد ما الورقة تاخد أغلب الإطار.</li>
                 <li>• ابعدي عن الضل والانعكاس المباشر.</li>
-                <li>• بعد التصوير تقدرين تسحبي الأربع زوايا بإيدك.</li>
+                <li>• بعد كل صورة تضيفي صفحة تانية، ولما تخلصي اضغطي «إنهاء» لاختيار التحسين والحفظ.</li>
               </ul>
             </div>
             )}
@@ -555,11 +743,121 @@ export default function Capture() {
 
       {(mode === 'card' ? cardReady : pages.length > 0) && !modalOpen && (
         <div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+4.25rem)] z-20 px-4 md:hidden">
-          <button onClick={openSave} className="btn-primary w-full shadow-[0_12px_30px_-12px_rgba(0,0,0,.9)]">
-            <Check size={17} /> {mode === 'card' ? 'إنشاء البطاقة' : `إنشاء المستند (${pages.length})`}
+          <button
+            onClick={() => {
+              if (mode === 'card') {
+                openSave()
+              } else {
+                setFinishFilter('auto')
+                setFinishOpen(true)
+              }
+            }}
+            className="btn-primary w-full shadow-[0_12px_30px_-12px_rgba(0,0,0,.9)]"
+          >
+            <Check size={17} /> {mode === 'card' ? 'حفظ البطاقة' : 'إنهاء'}
           </button>
         </div>
       )}
+
+      {pendingCard &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] flex items-end justify-center bg-black/80 backdrop-blur-sm md:items-center"
+            style={{ height: 'var(--visual-height, 100dvh)' }}
+          >
+            <div
+              className="w-full max-w-md overflow-y-auto rounded-t-[28px] border border-white/10 bg-[#16130F] p-5 md:rounded-[28px]"
+              style={{ maxHeight: 'calc(var(--visual-height, 100dvh) - 2rem)' }}
+            >
+              <h3 className="u-display text-lg font-semibold">تحسين صورة البطاقة</h3>
+              <p className="mt-1 text-[12px] text-[#EDE7DC]/45">
+                اختار النمط اللي يناسب الصورة، وبعدها تتحط في <span className="text-primary/90">{nextSide}</span>.
+              </p>
+              <div className="mt-3 overflow-hidden rounded-2xl border border-white/10 bg-black">
+                <canvas ref={cardPreviewRef} className="block h-auto w-full" />
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setCardFilter(f.id)}
+                    className={`rounded-2xl border px-3 py-2.5 text-right transition active:scale-[0.98] ${
+                      cardFilter === f.id
+                        ? 'border-primary/60 bg-primary/15 text-primary'
+                        : 'border-white/10 text-[#EDE7DC]/70 hover:bg-white/5'
+                    }`}
+                  >
+                    <span className="block text-[13px] font-semibold">{f.label}</span>
+                    <span className="block text-[10px] opacity-60">{f.hint}</span>
+                  </button>
+                ))}
+              </div>
+              <button onClick={confirmCardShot} className="btn-primary mt-4 w-full">
+                <Check size={17} /> تمام — إضافة لجهة البطاقة
+              </button>
+              <button onClick={() => setPendingCard(null)} className="mt-2 w-full py-2 text-center text-[12px] text-[#EDE7DC]/50">
+                إعادة التصوير
+              </button>
+            </div>
+          </div>,
+          document.getElementById('app-shell') || document.body,
+        )}
+
+      {finishOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] flex items-end justify-center bg-black/80 backdrop-blur-sm md:items-center"
+            style={{ height: 'var(--visual-height, 100dvh)' }}
+          >
+            <div
+              className="w-full max-w-md overflow-y-auto rounded-t-[28px] border border-white/10 bg-[#16130F] p-5 md:rounded-[28px]"
+              style={{ maxHeight: 'calc(var(--visual-height, 100dvh) - 2rem)' }}
+            >
+              <h3 className="u-display text-lg font-semibold">تحسين الصفحات</h3>
+              <p className="mt-1 text-[12px] text-[#EDE7DC]/45">
+                النمط بيتطبق على كل صفحات المستند ({pagesLabel(pages.length)}). المعاينة دي أول صفحة.
+              </p>
+              <div className="mt-3 overflow-hidden rounded-2xl border border-white/10 bg-black">
+                {pages[0] && pages[0].rawCanvas ? (
+                  <canvas ref={finishPreviewRef} className="block h-auto w-full" />
+                ) : (
+                  pages[0] && <img src={pages[0].thumbUrl} alt="" className="block h-auto w-full" />
+                )}
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setFinishFilter(f.id)}
+                    className={`rounded-2xl border px-3 py-2.5 text-right transition active:scale-[0.98] ${
+                      finishFilter === f.id
+                        ? 'border-primary/60 bg-primary/15 text-primary'
+                        : 'border-white/10 text-[#EDE7DC]/70 hover:bg-white/5'
+                    }`}
+                  >
+                    <span className="block text-[13px] font-semibold">{f.label}</span>
+                    <span className="block text-[10px] opacity-60">{f.hint}</span>
+                  </button>
+                ))}
+              </div>
+              <button onClick={confirmFinish} disabled={applying} className="btn-primary mt-4 w-full">
+                {applying ? (
+                  <>
+                    <Loader2 size={17} className="animate-spin" /> بنجهّز الصفحات…
+                  </>
+                ) : (
+                  <>
+                    <Wand2 size={17} /> تمام — اختيار الحفظ
+                  </>
+                )}
+              </button>
+              <button onClick={() => setFinishOpen(false)} className="mt-2 w-full py-2 text-center text-[12px] text-[#EDE7DC]/50">
+                رجوع للمسح
+              </button>
+            </div>
+          </div>,
+          document.getElementById('app-shell') || document.body,
+        )}
 
       {modalOpen &&
         createPortal(
@@ -600,21 +898,34 @@ export default function Capture() {
                 </div>
               )}
 
-              <button onClick={saveDocument} disabled={saving} className="btn-primary mt-5 w-full">
-                {saving ? (
-                  <>
-                    <Loader2 size={17} className="animate-spin" /> بنحفظ…
-                  </>
-                ) : (
-                  <>
-                    <Check size={17} /> حفظ في المكتبة
-                  </>
-                )}
-              </button>
+              {mode === 'card' ? (
+                <button onClick={saveCardDocument} disabled={saving} className="btn-primary mt-5 w-full">
+                  {saving ? (
+                    <>
+                      <Loader2 size={17} className="animate-spin" /> بنحفظ…
+                    </>
+                  ) : (
+                    <>
+                      <Check size={17} /> حفظ البطاقة
+                    </>
+                  )}
+                </button>
+              ) : (
+                <div className="mt-5 flex gap-2">
+                  <button onClick={saveDocument} disabled={saving} className="btn-primary flex-1">
+                    {saving ? <Loader2 size={17} className="animate-spin" /> : <FileDown size={16} />}
+                    حفظ PDF
+                  </button>
+                  <button onClick={saveDocumentImages} disabled={saving} className="btn-ghost flex-1">
+                    {saving ? <Loader2 size={17} className="animate-spin" /> : <ImageIcon size={16} />}
+                    حفظ صور
+                  </button>
+                </div>
+              )}
               <p className="mt-2 text-center text-[11px] text-[#EDE7DC]/35">
                 {mode === 'card'
-                  ? 'هيتحفظ وش وضهر البطاقة كصور، ومعاهم ملف PDF بحجم البطاقة الحقيقي جاهز للطباعة.'
-                  : 'الصفحات بتتحفظ كصور خاصة بحسابك، وتقدرين تنزّليها PDF في أي وقت.'}
+                  ? 'الصور بتتحفظ بحجم البطاقة الطبيعي (85.6 × 54 مم)، ومعاهم ملف PDF جاهز للطباعة.'
+                  : 'حفظ PDF يطلع ملف واحد، وحفظ صور ينزّل كل صفحة كصورة مستقلة.'}
               </p>
             </div>
           </div>,

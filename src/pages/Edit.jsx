@@ -88,6 +88,9 @@ export default function Edit() {
         blob,
         url,
         thumbUrl,
+        // The straightened, unfiltered canvas: the finish step can re-apply a
+        // different enhancement to every page of the document.
+        rawCanvas: warpedRef.current,
       }
       const went = scanSession.addPage(page)
       if (went === null) {
@@ -97,8 +100,11 @@ export default function Edit() {
         return
       }
       scanSession.setRaw(null)
-      // Back to the scanner with the camera already opening for the next page.
-      navigate('/', { state: { autoCam: true } })
+      // Back to the scanner with the camera already opening for the next
+      // page. replace: the editor entry leaves the history, so the device
+      // back button follows the way the user came in and out, not every
+      // page the flow opened.
+      navigate('/', { state: { autoCam: true }, replace: true })
     } catch (e) {
       setError('تعذّر تجهيز الصفحة، جرّبي تاني.')
     } finally {
@@ -129,7 +135,7 @@ export default function Edit() {
       <div className="shrink-0 border-b border-white/10 px-4 pb-3 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] md:px-8">
         <div className="mx-auto flex w-full max-w-4xl items-center gap-3">
           <button
-            onClick={() => navigate('/')}
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/', { replace: true }))}
             className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 text-[#EDE7DC]/70"
             aria-label="رجوع"
           >

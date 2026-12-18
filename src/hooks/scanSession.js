@@ -76,6 +76,11 @@ export const scanSession = {
     state = { ...state, pages: state.pages.filter((p) => p.id !== id) }
     emit()
   },
+  setPages(newPages) {
+    state.pages.forEach(revoke)
+    state = { ...state, pages: newPages }
+    emit()
+  },
   clearPages() {
     state.pages.forEach(revoke)
     state = { ...state, pages: [] }

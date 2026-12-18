@@ -61,14 +61,18 @@ export default function DocumentView() {
     setBusy('pdf')
     setError('')
     try {
-      const file = await docs.pdf(
-        {
-          title: doc.title || 'مستند',
-          dir: 'rtl',
-          pages: pages.map((url) => ({ sections: [{ type: 'image', url }] })),
-        },
-        { filename: `${safeName(doc.title)}.pdf` },
-      )
+      // A PDF generated at save time is already on file: download it instead
+      // of rendering the same pages again.
+      const file = doc.pdf
+        ? doc.pdf
+        : await docs.pdf(
+            {
+              title: doc.title || 'مستند',
+              dir: 'rtl',
+              pages: pages.map((url) => ({ sections: [{ type: 'image', url }] })),
+            },
+            { filename: `${safeName(doc.title)}.pdf` },
+          )
       await download.saveFile(file, `${safeName(doc.title)}.pdf`)
     } catch (e) {
       setError(e && e.say ? e.say : 'تعذّر إنشاء ملف PDF، جرّبي تاني.')
@@ -206,16 +210,25 @@ export default function DocumentView() {
             تنزيل البطاقة (حجمها الطبيعي)
           </button>
         )}
-        <div className="mt-4 flex gap-2">
-          <button onClick={exportPdf} disabled={!!busy} className={`${doc.cardPdf ? 'btn-ghost' : 'btn-primary'} flex-1 !text-[13px]`}>
-            {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
-            تنزيل PDF
-          </button>
-          <button onClick={exportImages} disabled={!!busy} className="btn-ghost flex-1 !text-[13px]">
+        {doc.cardPdf ? (
+          // Card documents: no ordinary PDF here — the card PDF is the true-size
+          // one above, and the sides save as images at the card's natural size.
+          <button onClick={exportImages} disabled={!!busy} className="btn-ghost mt-4 w-full !text-[13px]">
             {busy === 'img' ? <Loader2 size={16} className="animate-spin" /> : <ImageDown size={16} />}
-            حفظ الصور
+            حفظ الصور (حجمها الطبيعي)
           </button>
-        </div>
+        ) : (
+          <div className="mt-4 flex gap-2">
+            <button onClick={exportPdf} disabled={!!busy} className="btn-primary flex-1 !text-[13px]">
+              {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
+              تنزيل PDF
+            </button>
+            <button onClick={exportImages} disabled={!!busy} className="btn-ghost flex-1 !text-[13px]">
+              {busy === 'img' ? <Loader2 size={16} className="animate-spin" /> : <ImageDown size={16} />}
+              حفظ الصور
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="mt-3 flex items-start gap-2 rounded-2xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-[12px] text-red-200">
