@@ -63,8 +63,6 @@ function Shell() {
       )}
 
       <div className="flex min-h-0 flex-1">
-        {!chromeless && (
-        )}
 
         <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
           <Routes>
@@ -78,8 +76,6 @@ function Shell() {
         </main>
       </div>
 
-      {!chromeless && (
-      )}
     </div>
   )
 }
