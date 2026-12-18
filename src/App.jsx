@@ -1,16 +1,12 @@
 import { useEffect, useState } from 'react'
 import { HashRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom'
-import { ScanLine, LibraryBig, UserRound } from 'lucide-react'
+import { ScanLine, UserRound } from 'lucide-react'
+import Home from './pages/Home'
 import { auth } from './lib/auth'
 import Capture from './pages/Capture'
 import Edit from './pages/Edit'
 import Library from './pages/Library'
 import DocumentView from './pages/DocumentView'
-
-const NAV = [
-  { to: '/', label: 'الماسح', icon: ScanLine, end: true },
-  { to: '/library', label: 'المكتبة', icon: LibraryBig },
-]
 
 function AccountButton() {
   const [user, setUser] = useState(auth.getCurrentUser())
@@ -68,60 +64,21 @@ function Shell() {
 
       <div className="flex min-h-0 flex-1">
         {!chromeless && (
-          <aside className="hidden w-60 shrink-0 flex-col border-l border-white/10 p-4 md:flex">
-            <nav className="space-y-1">
-              {NAV.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  className={({ isActive }) =>
-                    `flex items-center gap-3 rounded-2xl px-3 py-2.5 text-[14px] font-medium transition ${
-                      isActive
-                        ? 'bg-primary/15 text-primary'
-                        : 'text-[#EDE7DC]/60 hover:bg-white/5 hover:text-[#EDE7DC]/90'
-                    }`
-                  }
-                >
-                  <item.icon size={18} />
-                  {item.label}
-                </NavLink>
-              ))}
-            </nav>
-          </aside>
         )}
 
         <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
           <Routes>
-            <Route path="/" element={<Capture />} />
+            <Route path="/" element={<Home />} />
+            <Route path="/capture" element={<Capture />} />
             <Route path="/edit" element={<Edit />} />
             <Route path="/library" element={<Library />} />
             <Route path="/doc/:id" element={<DocumentView />} />
-            <Route path="*" element={<Capture />} />
+            <Route path="*" element={<Home />} />
           </Routes>
         </main>
       </div>
 
       {!chromeless && (
-        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-[#0C0B09]/95 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur md:hidden">
-          <div className="flex">
-            {NAV.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) =>
-                  `flex flex-1 flex-col items-center gap-1 py-2.5 text-[11px] font-medium transition ${
-                    isActive ? 'text-primary' : 'text-[#EDE7DC]/40'
-                  }`
-                }
-              >
-                <item.icon size={20} />
-                {item.label}
-              </NavLink>
-            ))}
-          </div>
-        </nav>
       )}
     </div>
   )
