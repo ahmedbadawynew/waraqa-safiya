@@ -81,6 +81,32 @@ export default function DocumentView() {
     }
   }
 
+  async function exportCardImage() {
+    if (!doc || busy) return
+    setBusy('img')
+    setError('')
+    try {
+      if (doc.cardImage) {
+        // The single image generated at save time: front and back together,
+        // true size, like the PDF.
+        await download.saveFile(doc.cardImage, `${safeName(doc.title)}-بطاقة.jpg`)
+      } else {
+        // Older cards have no combined image: the sides save individually.
+        for (let i = 0; i < pages.length; i++) {
+          await download.saveImage(pages[i], `${safeName(doc.title)}-${i + 1}.jpg`)
+        }
+      }
+    } catch (e) {
+      if (!e.status && (e.code === 'TIMEOUT' || e.code === 'NETWORK')) {
+        setError('الاتصال بطيء أو انقطع أثناء التنزيل. جرّبي تاني لما تثبت الشبكة.')
+      } else {
+        setError('تعذّر تنزيل الصورة، جرّبي تاني.')
+      }
+    } finally {
+      setBusy('')
+    }
+  }
+
   async function exportCard() {
     if (!doc || !doc.cardPdf || busy) return
     setBusy('card')
@@ -212,10 +238,11 @@ export default function DocumentView() {
         )}
         {doc.cardPdf ? (
           // Card documents: no ordinary PDF here — the card PDF is the true-size
-          // one above, and the sides save as images at the card's natural size.
-          <button onClick={exportImages} disabled={!!busy} className="btn-ghost mt-4 w-full !text-[13px]">
+          // one above, and the save-image button lands ONE image holding the
+          // front and back together, laid out like the PDF at natural size.
+          <button onClick={exportCardImage} disabled={!!busy} className="btn-ghost mt-4 w-full !text-[13px]">
             {busy === 'img' ? <Loader2 size={16} className="animate-spin" /> : <ImageDown size={16} />}
-            حفظ الصور (حجمها الطبيعي)
+            حفظ الصورة (حجمها الطبيعي)
           </button>
         ) : (
           <div className="mt-4 flex gap-2">

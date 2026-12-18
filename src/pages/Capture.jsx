@@ -247,6 +247,30 @@ export default function Capture() {
     }
   }
 
+  async function cardCombinedImageBlob() {
+    // "زي الـ PDF بس صورة": both sides in ONE image, stacked like the card PDF,
+    // each at the card's real size (85.6 x 54 mm at 300 DPI = 1011 x 638 px)
+    // with a 5 mm gap between them.
+    const W = 1011
+    const GAP = 59
+    const H = 638 * 2 + GAP
+    try {
+      const front = await createImageBitmap(card.front.blob)
+      const back = await createImageBitmap(card.back.blob)
+      const c = createCanvas(W, H)
+      const ctx = c.getContext('2d')
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, W, H)
+      ctx.drawImage(front, 0, 0, W, 638)
+      ctx.drawImage(back, 0, 638 + GAP, W, 638)
+      if (front.close) front.close()
+      if (back.close) back.close()
+      return await canvasToBlob(c, 0.92)
+    } catch (e) {
+      return null
+    }
+  }
+
   async function confirmCardShot() {
     if (!pendingCard) return
     try {
@@ -447,6 +471,18 @@ export default function Capture() {
       // the card's true size (85.6 x 54 mm) so a 100% print comes out real size.
       const safeName = (title.trim() || defaultTitle()).replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 60) || 'card'
       const file = await docs.cardPdf({ front: urls[0], back: urls[1], filename: `${safeName}.pdf` })
+      // Same layout as the PDF but as a single image: front and back in one
+      // picture at the card's natural size.
+      let cardImage = null
+      try {
+        const imgBlob = await cardCombinedImageBlob()
+        if (imgBlob) {
+          const { url } = await storage.upload(imgBlob, `card-image-${Date.now()}.jpg`, { private: true })
+          cardImage = url
+        }
+      } catch (e) {
+        /* the PDF still saves without it */
+      }
       const id = crypto.randomUUID()
       await db.insert(
         'documents',
@@ -456,6 +492,7 @@ export default function Capture() {
           pageCount: urls.length,
           thumb: urls[0] || '',
           cardPdf: file,
+          cardImage,
         },
         id,
       )
@@ -623,7 +660,7 @@ export default function Capture() {
                   </span>
                 </div>
                 <p className="mt-2 text-[12px] leading-relaxed text-[#EDE7DC]/45">
-                  صوّري وش البطاقة وبعدين ضهرها — بعد كل صورة تختارين نمط التحسين، والصور بتتحفظ بحجم البطاقة الطبيعي (85.6 × 54 مم). الصورة الجاية هتتحط في: <span className="text-primary/90">{nextSide}</span>.
+                  صوّري وش البطاقة وبعدين ضهرها — بعد كل صورة تختارين نمط التحسين، والحفظ بيطلع صورة واحدة فيها الوش والضهر بحجم البطاقة الطبيعي (85.6 × 54 مم). الصورة الجاية هتتحط في: <span className="text-primary/90">{nextSide}</span>.
                 </p>
                 <div className="mt-3 space-y-2">
                   {['front', 'back'].map((side) => {
@@ -924,7 +961,7 @@ export default function Capture() {
               )}
               <p className="mt-2 text-center text-[11px] text-[#EDE7DC]/35">
                 {mode === 'card'
-                  ? 'الصور بتتحفظ بحجم البطاقة الطبيعي (85.6 × 54 مم)، ومعاهم ملف PDF جاهز للطباعة.'
+                  ? 'بتتحفظ صورة واحدة فيها الوش والضهر بحجم البطاقة الطبيعي، ومعاها ملف PDF جاهز للطباعة.'
                   : 'حفظ PDF يطلع ملف واحد، وحفظ صور ينزّل كل صفحة كصورة مستقلة.'}
               </p>
             </div>
