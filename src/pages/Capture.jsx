@@ -29,8 +29,9 @@ export default function Capture() {
   const streamRef = useRef(null)
   const camInputRef = useRef(null)
   const galleryRef = useRef(null)
+  const camStartingRef = useRef(false)
 
-  const [camState, setCamState] = useState('starting') // starting | ready | denied
+  const [camState, setCamState] = useState('idle') // idle | starting | ready | denied
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
@@ -38,46 +39,47 @@ export default function Capture() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
 
+  // The camera stays off until it is needed: the page opens without touching
+  // getUserMedia (no permission prompt, no camera light, no battery drain).
+  // The stream starts only when the shutter or the card button fires, and it
+  // stops again when the page unmounts.
   useEffect(() => {
-    let cancelled = false
-
-    async function start() {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setCamState('denied')
-        return
-      }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } },
-          audio: false,
-        })
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop())
-          return
-        }
-        streamRef.current = stream
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream
-          try {
-            await videoRef.current.play()
-          } catch (e) {
-            /* autoplay may need a tap */
-          }
-        }
-        setCamState('ready')
-      } catch (e) {
-        if (!cancelled) setCamState('denied')
-      }
-    }
-
-    start()
     return () => {
-      cancelled = true
       const s = streamRef.current
       if (s) s.getTracks().forEach((t) => t.stop())
       streamRef.current = null
     }
   }, [])
+
+  async function startCamera() {
+    if (camStartingRef.current || streamRef.current) return
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCamState('denied')
+      return
+    }
+    camStartingRef.current = true
+    setCamState('starting')
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+        audio: false,
+      })
+      streamRef.current = stream
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream
+        try {
+          await videoRef.current.play()
+        } catch (e) {
+          /* autoplay may need a tap */
+        }
+      }
+      setCamState('ready')
+    } catch (e) {
+      setCamState('denied')
+    } finally {
+      camStartingRef.current = false
+    }
+  }
 
   function openEditor(canvas) {
     const corners = detectCorners(canvas)
@@ -271,7 +273,7 @@ export default function Capture() {
                         <Loader2 className="animate-spin text-primary" size={26} />
                         <p className="text-sm text-[#EDE7DC]/60">بنشغّل الكاميرا…</p>
                       </>
-                    ) : (
+                    ) : camState === 'denied' ? (
                       <>
                         <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/5 text-primary">
                           <Camera size={24} />
@@ -280,6 +282,19 @@ export default function Capture() {
                         <p className="max-w-xs text-[12px] leading-relaxed text-[#EDE7DC]/45">
                           استخدمي كاميرا جهازك أو اختاري صورة من المعرض — نفس النتيجة بالظبط.
                         </p>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/5 text-primary">
+                          <Camera size={24} />
+                        </div>
+                        <p className="text-sm font-medium text-[#EDE7DC]/80">الكاميرا مش شغّالة</p>
+                        <p className="max-w-xs text-[12px] leading-relaxed text-[#EDE7DC]/45">
+                          بتفتح لما تحتاجها بس. اضغط الشطر أو الزرار اللي تحت، أو اختار صورة من المعرض.
+                        </p>
+                        <button onClick={startCamera} className="btn-primary !px-5 !py-2.5 text-[13px]">
+                          شغّل الكاميرا
+                        </button>
                       </>
                     )}
                   </div>
@@ -306,7 +321,13 @@ export default function Capture() {
               </button>
 
               <button
-                onClick={cameraReady ? capture : () => camInputRef.current && camInputRef.current.click()}
+                onClick={
+                  cameraReady
+                    ? capture
+                    : camState === 'denied'
+                      ? () => camInputRef.current && camInputRef.current.click()
+                      : startCamera
+                }
                 disabled={busy}
                 className="shutter-ring relative flex h-[70px] w-[70px] shrink-0 items-center justify-center rounded-full border-[3px] border-primary/70 bg-primary text-[#1B1405] shadow-[0_10px_30px_-10px_rgba(236,178,78,.8)] transition active:scale-95 disabled:opacity-60"
                 aria-label="التقاط صورة"
