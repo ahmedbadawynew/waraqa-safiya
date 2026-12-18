@@ -83,12 +83,19 @@ export default function Edit() {
       const blob = await canvasToBlob(filtered, 0.9)
       const thumbUrl = canvasToDataUrl(filtered, 320, 0.72)
       const url = URL.createObjectURL(blob)
-      scanSession.addPage({
+      const page = {
         id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         blob,
         url,
         thumbUrl,
-      })
+      }
+      const went = scanSession.addPage(page)
+      if (went === null) {
+        // Card mode with both sides already filled: keep nothing, tell the user.
+        URL.revokeObjectURL(page.url)
+        setError('جهتا البطاقة كاملتين. ارجعي لصفحة المسح وامسحي جهة لو عايزة تعيدي تصويرها.')
+        return
+      }
       scanSession.setRaw(null)
       navigate('/')
     } catch (e) {

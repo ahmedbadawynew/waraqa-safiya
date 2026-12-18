@@ -421,6 +421,95 @@ async function docsPdf(req: Request): Promise<Response> {
   }
 }
 
+// Card PDF ("بطاقة: وش وضهر"): both card sides on ONE page at the card's true
+// ISO ID-1 size (85.6 x 54 mm), stacked vertically with a small gap, so a print
+// at 100% comes out at the card's real dimensions. The original JPEG/PNG bytes
+// are embedded untouched (no recompression) and each side is "cover"-fitted
+// into its slot behind a clip, so small crop differences between the two
+// captures disappear at the edges instead of showing white bars.
+function buildCardPdf(front: Uint8Array, back: Uint8Array, gapMm: number): Uint8Array {
+  const mm = (v: number) => (v / 25.4) * 72;
+  const CARD_W = mm(85.6);
+  const CARD_H = mm(54);
+  const GAP = Math.max(0, mm(gapMm || 4));
+  const pageH = CARD_H * 2 + GAP;
+  const fmtN = (v: number) => {
+    const s = (Math.round(v * 10000) / 10000).toString();
+    return s.includes("e") ? v.toFixed(4) : s;
+  };
+  const infos = [imageInfo(front), imageInfo(back)];
+  const chunks: (string | Uint8Array)[] = [];
+  const offsets: number[] = [];
+  let pos = 0;
+  const push = (part: string | Uint8Array) => { chunks.push(part); pos += typeof part === "string" ? new TextEncoder().encode(part).length : part.length; };
+  const pushObj = (num: number, body: (string | Uint8Array)[]) => {
+    offsets[num] = pos;
+    push(`${num} 0 obj\n`);
+    for (const b of body) push(b);
+    push(`\nendobj\n`);
+  };
+  push("%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n");
+  pushObj(1, [`<< /Type /Catalog /Pages 2 0 R >>`]);
+  pushObj(2, [`<< /Type /Pages /Kids [6 0 R] /Count 1 >>`]);
+  const enc_ = new TextEncoder();
+  infos.forEach((info, i) => {
+    const imgN = 3 + i;
+    const head = `<< /Type /XObject /Subtype /Image /Width ${info.w} /Height ${info.h} /ColorSpace /${info.cs} /BitsPerComponent ${info.bpc} /Filter /${info.filter} ${info.decodeParms} /Length ${info.data.length} >>\nstream\n`;
+    offsets[imgN] = pos;
+    push(`${imgN} 0 obj\n`);
+    push(enc_.encode(head));
+    push(info.data);
+    push(enc_.encode(`\nendstream`));
+    push(`\nendobj\n`);
+  });
+  const draws = infos.map((info, i) => {
+    const slotY = i === 0 ? CARD_H + GAP : 0; // PDF y runs up: front on top, back below
+    const s = Math.max(CARD_W / info.w, CARD_H / info.h);
+    const dx = Math.min(0, (CARD_W - info.w * s) / 2);
+    const dy = Math.min(slotY, slotY + (CARD_H - info.h * s) / 2);
+    return `q 0 ${fmtN(slotY)} ${fmtN(CARD_W)} ${fmtN(CARD_H)} re W n ${fmtN(s)} 0 0 ${fmtN(s)} ${fmtN(dx)} ${fmtN(dy)} cm /Im${i} Do Q`;
+  });
+  const content = draws.join("\n") + "\n";
+  const clen = enc_.encode(content).length;
+  pushObj(5, [`<< /Length ${clen} >>\nstream\n`, enc_.encode(content), `endstream`]);
+  pushObj(6, [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmtN(CARD_W)} ${fmtN(pageH)}] /Resources << /XObject << /Im0 3 0 R /Im1 4 0 R >> >> /Contents 5 0 R >>`]);
+  const maxObj = 6;
+  const xrefStart = pos; // startxref must point at the xref keyword itself
+  push(`xref\n0 ${maxObj + 1}\n0000000000 65535 f \n`);
+  for (let n = 1; n <= maxObj; n++) push(`${String(offsets[n]).padStart(10, "0")} 00000 n \n`);
+  push(`trailer\n<< /Size ${maxObj + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`);
+  const total = chunks.reduce((n, c) => n + (typeof c === "string" ? new TextEncoder().encode(c).length : c.length), 0);
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const c of chunks) {
+    const b = typeof c === "string" ? new TextEncoder().encode(c) : c;
+    out.set(b, o); o += b.length;
+  }
+  return out;
+}
+
+async function docsCard(req: Request): Promise<Response> {
+  try {
+    const body = await req.json().catch(() => ({})) as { front?: string; back?: string; gapMm?: number; filename?: string };
+    if (!body.front || !body.back) return j(400, { error: "front and back image urls required" });
+    const fetchImg = async (u: string): Promise<Uint8Array> => {
+      if (u.startsWith("data:")) return Uint8Array.from(atob(u.split(",")[1]), (c) => c.charCodeAt(0));
+      const r = await fetch(u);
+      if (!r.ok) throw new Error(`image fetch failed ${r.status}`);
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    const [front, back] = await Promise.all([fetchImg(String(body.front)), fetchImg(String(body.back))]);
+    const gap = Math.min(20, Math.max(0, Number(body.gapMm) || 4));
+    const pdf = buildCardPdf(front, back, gap);
+    const owner = uidFrom(req, {});
+    const name = String(body.filename || "card.pdf");
+    const path = await storeBytes(pdf, owner, name, "application/pdf");
+    return j(200, { bucket: BUCKET, path, filename: name, sizeBytes: pdf.length, url: `${URL_}/storage/v1/object/public/${BUCKET}/${path}` });
+  } catch (e) {
+    return j(500, { error: e instanceof Error ? e.message : "card pdf error" });
+  }
+}
+
 async function fileToken(req: Request): Promise<Response> {
   try {
     const body = await req.json().catch(() => ({})) as Record<string, string>;
@@ -518,6 +607,7 @@ Deno.serve(async (req: Request) => {
         return j(404, { error: `no route: ${act}` });
       case "docs":
         if (act === "docs/pdf" || act === "docs/DOCX" || act === "docs/PDF") return await docsPdf(req);
+        if (act === "docs/card") return await docsCard(req);
         return j(400, { error: `docs format not supported: ${act}` });
       case "file-token":
         return await fileToken(req);

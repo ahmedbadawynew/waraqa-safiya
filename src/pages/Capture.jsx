@@ -12,15 +12,18 @@ import {
   Sparkles,
   FileText,
   Trash2,
+  CreditCard,
+  RotateCcw,
 } from 'lucide-react'
 import { db } from '../lib/db'
+import { docs } from '../lib/docs'
 import { storage } from '../lib/storage'
 import { scanSession, useScanSession } from '../hooks/scanSession'
 import { createCanvas, detectCorners, imageToCanvas, canvasToDataUrl, loadImageFile, MAX_RAW } from '../hooks/scan'
 import { defaultTitle, pagesLabel } from '../hooks/format'
 
 export default function Capture() {
-  const { pages } = useScanSession()
+  const { pages, mode, card } = useScanSession()
   const navigate = useNavigate()
   const videoRef = useRef(null)
   const streamRef = useRef(null)
@@ -106,6 +109,11 @@ export default function Capture() {
     const file = e.target.files && e.target.files[0]
     e.target.value = ''
     if (!file) return
+
+    if (mode === 'card' && card.front && card.back) {
+      setNotice('الوش والضهر جاهزين — اعملي المستند، أو امسحي جهة عشان تعيدي تصويرها.')
+      return
+    }
     setBusy(true)
     setNotice('')
     try {
@@ -125,7 +133,9 @@ export default function Capture() {
   }
 
   async function saveDocument() {
-    if (!pages.length || saving) return
+    if (saving) return
+    if (mode === 'card') return saveCardDocument()
+    if (!pages.length) return
     setSaving(true)
     setSaveError('')
     try {
@@ -150,6 +160,46 @@ export default function Capture() {
     }
   }
 
+
+  async function saveCardDocument() {
+    if (!card.front || !card.back) return
+    setSaving(true)
+    setSaveError('')
+    try {
+      const urls = []
+      for (const side of ['front', 'back']) {
+        const { url } = await storage.upload(card[side].blob, `card-${side}-${Date.now()}.jpg`, { private: true })
+        urls.push(url)
+      }
+      // The card PDF is generated on the server from the SAME images, placed at
+      // the card's true size (85.6 x 54 mm) so a 100% print comes out real size.
+      const safeName = (title.trim() || defaultTitle()).replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 60) || 'card'
+      const file = await docs.cardPdf({ front: urls[0], back: urls[1], filename: `${safeName}.pdf` })
+      const id = crypto.randomUUID()
+      await db.insert(
+        'documents',
+        {
+          title: title.trim() || defaultTitle(),
+          pages: urls,
+          pageCount: urls.length,
+          thumb: urls[0] || '',
+          cardPdf: file,
+        },
+        id,
+      )
+      scanSession.reset()
+      setModalOpen(false)
+      navigate(`/doc/${id}`)
+    } catch (err) {
+      setSaveError(err && err.say ? err.say : 'تعذّر إنشاء البطاقة، جرّبي تاني.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const cardReady = !!(card && card.front && card.back)
+  const nextSide = mode === 'card' ? (card && !card.front ? 'وش البطاقة' : 'ضهر البطاقة') : ''
+
   const cameraReady = camState === 'ready'
 
   return (
@@ -161,6 +211,21 @@ export default function Capture() {
           <p className="mt-1 text-sm text-[#EDE7DC]/50">
             صوّري الورقة، التطبيق يكشف الحواف ويصحّح الميل ويطلع المستند زي السكانر.
           </p>
+
+          <div className="mt-4 inline-flex rounded-2xl border border-white/10 bg-black/30 p-1">
+            <button
+              onClick={() => scanSession.setMode('pages')}
+              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[12px] font-medium transition ${mode !== 'card' ? 'bg-primary/15 text-primary' : 'text-[#EDE7DC]/50 hover:text-[#EDE7DC]/80'}`}
+            >
+              <FileText size={14} /> مستند عادي
+            </button>
+            <button
+              onClick={() => scanSession.setMode('card')}
+              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[12px] font-medium transition ${mode === 'card' ? 'bg-primary/15 text-primary' : 'text-[#EDE7DC]/50 hover:text-[#EDE7DC]/80'}`}
+            >
+              <CreditCard size={14} /> بطاقة (وش وضهر)
+            </button>
+          </div>
         </div>
 
         <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_340px]">
@@ -274,6 +339,72 @@ export default function Capture() {
 
           {/* tray + tips */}
           <div className="reveal space-y-4" style={{ animationDelay: '120ms' }}>
+            {mode === 'card' ? (
+              <div className="card p-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <CreditCard size={16} className="text-primary" />
+                    <h2 className="text-sm font-semibold">جهات البطاقة</h2>
+                  </div>
+                  <span className="rounded-full bg-white/5 px-2.5 py-1 text-[11px] text-[#EDE7DC]/60">
+                    {cardReady ? 'جاهزة' : `${(card.front ? 1 : 0) + (card.back ? 1 : 0)}/2`}
+                  </span>
+                </div>
+                <p className="mt-2 text-[12px] leading-relaxed text-[#EDE7DC]/45">
+                  صوّري وش البطاقة وبعدين ضهرها — هيتطلعوا فوق بعض في ملف PDF بحجم البطاقة الحقيقي (85.6 × 54 مم) وبجودة عالية. الصورة الجاية هتتحط في: <span className="text-primary/90">{nextSide}</span>.
+                </p>
+                <div className="mt-3 space-y-2">
+                  {['front', 'back'].map((side) => {
+                    const page = card[side]
+                    const label = side === 'front' ? 'وش البطاقة' : 'ضهر البطاقة'
+                    return (
+                      <div key={side} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/20 p-2">
+                        {page ? (
+                          <img src={page.thumbUrl} alt={label} className="w-[104px] shrink-0 rounded-lg bg-white object-cover" style={{ aspectRatio: '85.6 / 54' }} />
+                        ) : (
+                          <div className="flex w-[104px] shrink-0 items-center justify-center rounded-lg border border-dashed border-white/15 text-[10px] text-[#EDE7DC]/30" style={{ aspectRatio: '85.6 / 54' }}>
+                            فاضية
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[12px] font-medium">{label}</p>
+                          <div className="mt-1.5 flex items-center gap-1.5">
+                            <button
+                              onClick={() => (cameraReady ? capture() : camInputRef.current && camInputRef.current.click())}
+                              disabled={busy}
+                              className="btn-ghost !gap-1 !px-2.5 !py-1.5 !text-[11px]"
+                            >
+                              <Camera size={13} /> تصوير
+                            </button>
+                            <button
+                              onClick={() => galleryRef.current && galleryRef.current.click()}
+                              disabled={busy}
+                              className="btn-ghost !gap-1 !px-2.5 !py-1.5 !text-[11px]"
+                            >
+                              <ImageIcon size={13} /> من الصور
+                            </button>
+                          </div>
+                        </div>
+                        {page && (
+                          <button
+                            onClick={() => scanSession.removeCardSlot(side)}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#EDE7DC]/40 hover:text-red-300"
+                            aria-label={`إعادة تصوير ${label}`}
+                          >
+                            <RotateCcw size={14} />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+                {cardReady && (
+                  <button onClick={openSave} className="btn-primary mt-3 w-full">
+                    <Check size={17} /> إنشاء البطاقة
+                  </button>
+                )}
+              </div>
+            ) : (
             <div className="card p-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -320,8 +451,9 @@ export default function Capture() {
                 </>
               )}
             </div>
+            )}
 
-            <div className="card p-4">
+                        <div className="card p-4">
               <div className="flex items-center gap-2">
                 <Sparkles size={16} className="text-primary" />
                 <h2 className="text-sm font-semibold">نصايح لمسحة نضيفة</h2>
@@ -337,10 +469,10 @@ export default function Capture() {
         </div>
       </div>
 
-      {pages.length > 0 && !modalOpen && (
+      {(mode === 'card' ? cardReady : pages.length > 0) && !modalOpen && (
         <div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+4.25rem)] z-20 px-4 md:hidden">
           <button onClick={openSave} className="btn-primary w-full shadow-[0_12px_30px_-12px_rgba(0,0,0,.9)]">
-            <Check size={17} /> إنشاء المستند ({pages.length})
+            <Check size={17} /> {mode === 'card' ? 'إنشاء البطاقة' : `إنشاء المستند (${pages.length})`}
           </button>
         </div>
       )}
@@ -363,7 +495,11 @@ export default function Capture() {
                   <X size={20} />
                 </button>
               </div>
-              <p className="mt-1 text-[12px] text-[#EDE7DC]/45">{pagesLabel(pages.length)} جاهزة للحفظ</p>
+              <p className="mt-1 text-[12px] text-[#EDE7DC]/45">
+                {mode === 'card'
+                  ? 'وش البطاقة وضهرها جاهزين للحفظ'
+                  : `${pagesLabel(pages.length)} جاهزة للحفظ`}
+              </p>
 
               <label className="mt-4 block text-[12px] font-medium text-[#EDE7DC]/60">اسم المستند</label>
               <input
@@ -392,7 +528,9 @@ export default function Capture() {
                 )}
               </button>
               <p className="mt-2 text-center text-[11px] text-[#EDE7DC]/35">
-                الصفحات بتتحفظ كصور خاصة بحسابك، وتقدرين تنزّليها PDF في أي وقت.
+                {mode === 'card'
+                  ? 'هيتحفظ وش وضهر البطاقة كصور، ومعاهم ملف PDF بحجم البطاقة الحقيقي جاهز للطباعة.'
+                  : 'الصفحات بتتحفظ كصور خاصة بحسابك، وتقدرين تنزّليها PDF في أي وقت.'}
               </p>
             </div>
           </div>,

@@ -77,6 +77,25 @@ export default function DocumentView() {
     }
   }
 
+  async function exportCard() {
+    if (!doc || !doc.cardPdf || busy) return
+    setBusy('card')
+    setError('')
+    try {
+      await download.saveFile(doc.cardPdf, `${safeName(doc.title)}-بطاقة.pdf`)
+    } catch (e) {
+      // Same slow-network wording as the image download: a dead fetch is the
+      // connection, not the app.
+      if (!e.status && (e.code === 'TIMEOUT' || e.code === 'NETWORK')) {
+        setError('الاتصال بطيء أو انقطع أثناء التنزيل. جرّبي تاني لما تثبت الشبكة.')
+      } else {
+        setError('تعذّر تنزيل ملف البطاقة، جرّبي تاني.')
+      }
+    } finally {
+      setBusy('')
+    }
+  }
+
   async function exportImages() {
     if (!doc || busy) return
     setBusy('img')
@@ -181,6 +200,12 @@ export default function DocumentView() {
           </button>
         </div>
 
+        {doc.cardPdf && (
+          <button onClick={exportCard} disabled={!!busy} className="btn-primary mt-4 w-full !text-[13px]">
+            {busy === 'card' ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
+            تنزيل البطاقة (حجمها الطبيعي)
+          </button>
+        )}
         <div className="mt-4 flex gap-2">
           <button onClick={exportPdf} disabled={!!busy} className="btn-primary flex-1 !text-[13px]">
             {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}

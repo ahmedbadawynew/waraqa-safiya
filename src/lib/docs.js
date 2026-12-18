@@ -88,6 +88,16 @@ export const docs = {
   pdf: (spec, options) => generate('pdf', spec, options),
 
   /**
+   * Card PDF ("بطاقة: وش وضهر"): two card sides on ONE page at the card's true
+   * size (85.6 × 54 mm, ISO ID-1), stacked vertically, so a print at 100% gives
+   * the real dimensions. Image bytes are embedded untouched (no recompression).
+   * @param {object} spec - { front: url, back: url, gapMm?, filename? }
+   * @returns {Promise<{ bucket: string, path: string, filename: string, sizeBytes: number }>}
+   *   A file ref — pass it straight to download.saveFile(ref, name).
+   */
+  cardPdf: (spec, options) => generate('card', spec, options),
+
+  /**
    * Render an on-screen element to a PDF that matches the PRINTED sheet
    * exactly — same document, same layout engine as Print. Use this when the
    * download must look identical to what the user sees / prints (certificates,
