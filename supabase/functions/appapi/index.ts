@@ -431,8 +431,11 @@ function buildCardPdf(front: Uint8Array, back: Uint8Array, gapMm: number): Uint8
   const mm = (v: number) => (v / 25.4) * 72;
   const CARD_W = mm(85.6);
   const CARD_H = mm(54);
-  const GAP = Math.max(0, mm(gapMm || 4));
-  const pageH = CARD_H * 2 + GAP;
+  const GAP = Math.max(0, mm(gapMm || 10));
+  // A4 sheet with the card drawn at its true physical size (prints 1:1 at 100% scale).
+  const PAGE_W = mm(210);
+  const PAGE_H = mm(297);
+  const TOP_MM = 20;
   const fmtN = (v: number) => {
     const s = (Math.round(v * 10000) / 10000).toString();
     return s.includes("e") ? v.toFixed(4) : s;
@@ -462,21 +465,24 @@ function buildCardPdf(front: Uint8Array, back: Uint8Array, gapMm: number): Uint8
     push(enc_.encode(`\nendstream`));
     push(`\nendobj\n`);
   });
+  const slotY = (i: number) =>
+    i === 0 ? PAGE_H - mm(TOP_MM) - CARD_H : PAGE_H - mm(TOP_MM) - CARD_H - GAP - CARD_H; // PDF y runs up: front on top, back below
   const draws = infos.map((info, i) => {
-    const slotY = i === 0 ? CARD_H + GAP : 0; // PDF y runs up: front on top, back below
     // An image XObject fills a 1x1 unit square scaled by cm, so the cm factors
     // must be the drawn size in POINTS, not points-per-pixel.
     const s = Math.max(CARD_W / info.w, CARD_H / info.h);
     const drawW = info.w * s;
     const drawH = info.h * s;
-    const dx = (CARD_W - drawW) / 2;
-    const dy = slotY + (CARD_H - drawH) / 2;
-    return `q 0 ${fmtN(slotY)} ${fmtN(CARD_W)} ${fmtN(CARD_H)} re W n ${fmtN(drawW)} 0 0 ${fmtN(drawH)} ${fmtN(dx)} ${fmtN(dy)} cm /Im${i} Do Q`;
+    const dx = (PAGE_W - drawW) / 2;
+    const dy = slotY(i) + (CARD_H - drawH) / 2;
+    const cx = (PAGE_W - CARD_W) / 2;
+    const y = slotY(i);
+    return `q ${fmtN(cx)} ${fmtN(y)} ${fmtN(CARD_W)} ${fmtN(CARD_H)} re W n ${fmtN(drawW)} 0 0 ${fmtN(drawH)} ${fmtN(dx)} ${fmtN(dy)} cm /Im${i} Do Q\nq 0.4 w 0.78 0.78 0.78 RG ${fmtN(cx)} ${fmtN(y)} ${fmtN(CARD_W)} ${fmtN(CARD_H)} re S Q`;
   });
   const content = draws.join("\n") + "\n";
   const clen = enc_.encode(content).length;
   pushObj(5, [`<< /Length ${clen} >>\nstream\n`, enc_.encode(content), `endstream`]);
-  pushObj(6, [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmtN(CARD_W)} ${fmtN(pageH)}] /Resources << /XObject << /Im0 3 0 R /Im1 4 0 R >> >> /Contents 5 0 R >>`]);
+  pushObj(6, [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmtN(PAGE_W)} ${fmtN(PAGE_H)}] /Resources << /XObject << /Im0 3 0 R /Im1 4 0 R >> >> /Contents 5 0 R >>`]);
   const maxObj = 6;
   const xrefStart = pos; // startxref must point at the xref keyword itself
   push(`xref\n0 ${maxObj + 1}\n0000000000 65535 f \n`);
