@@ -17,6 +17,7 @@ import {
   Check,
 } from 'lucide-react'
 import { db } from '../lib/db'
+import { storage } from '../lib/storage'
 import { docs } from '../lib/docs'
 import { download } from '../lib/download'
 import { formatDate, pagesLabel } from '../hooks/format'
@@ -90,11 +91,38 @@ export default function DocumentView() {
         // The single image generated at save time: front and back together,
         // true size, like the PDF.
         await download.saveFile(doc.cardImage, `${safeName(doc.title)}-بطاقة.jpg`)
-      } else {
-        // Older cards have no combined image: the sides save individually.
-        for (let i = 0; i < pages.length; i++) {
-          await download.saveImage(pages[i], `${safeName(doc.title)}-${i + 1}.jpg`)
+      } else if (pages.length >= 2) {
+        // Cards saved before the combined image existed still save as ONE
+        // image: build the same front-above-back composition from the two
+        // stored sides, store it on the document, then the normal
+        // single-image download takes over. Next time it is instant.
+        const blob = await composeCardImage(pages[0], pages[1])
+        let combinedUrl = ''
+        try {
+          const { url } = await storage.upload(blob, `card-${Date.now()}.jpg`, { private: true })
+          combinedUrl = url
+          await db.update('documents', id, { cardImage: url })
+          setDoc((d) => ({ ...d, cardImage: url }))
+        } catch (err) {
+          /* storing failed; the composed image still downloads below */
         }
+        if (combinedUrl) {
+          await download.saveFile(combinedUrl, `${safeName(doc.title)}-بطاقة.jpg`)
+        } else {
+          const objUrl = URL.createObjectURL(blob)
+          try {
+            const a = document.createElement('a')
+            a.href = objUrl
+            a.download = `${safeName(doc.title)}-بطاقة.jpg`
+            document.body.appendChild(a)
+            a.click()
+            a.remove()
+          } finally {
+            setTimeout(() => URL.revokeObjectURL(objUrl), 10000)
+          }
+        }
+      } else {
+        await download.saveImage(pages[0], `${safeName(doc.title)}-بطاقة.jpg`)
       }
     } catch (e) {
       if (!e.status && (e.code === 'TIMEOUT' || e.code === 'NETWORK')) {
@@ -105,6 +133,34 @@ export default function DocumentView() {
     } finally {
       setBusy('')
     }
+  }
+
+  // One card image at true print size: 85.6 × 54 mm at 300 DPI each side
+  // (1011 × 638 px), front above back with a 5 mm gap — the exact layout of
+  // the card PDF.
+  async function composeCardImage(frontUrl, backUrl) {
+    const load = async (u) => {
+      const res = await fetch(u)
+      if (!res.ok) throw new Error('side-load-failed')
+      return createImageBitmap(await res.blob())
+    }
+    const [front, back] = await Promise.all([load(frontUrl), load(backUrl)])
+    const W = 1011
+    const H = 638
+    const GAP = 59
+    const canvas = document.createElement('canvas')
+    canvas.width = W
+    canvas.height = H * 2 + GAP
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(front, 0, 0, W, H)
+    ctx.drawImage(back, 0, H + GAP, W, H)
+    front.close()
+    back.close()
+    return await new Promise((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('compose-failed'))), 'image/jpeg', 0.92),
+    )
   }
 
   async function exportCard() {

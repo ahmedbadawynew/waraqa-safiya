@@ -459,7 +459,7 @@ export default function Capture() {
     }
   }
 
-  function openSave() {  function openSave() {
+  function openSave() {
     setTitle(defaultTitle())
     setSaveError('')
     setModalOpen(true)
