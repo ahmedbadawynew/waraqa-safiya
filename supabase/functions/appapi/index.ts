@@ -464,10 +464,14 @@ function buildCardPdf(front: Uint8Array, back: Uint8Array, gapMm: number): Uint8
   });
   const draws = infos.map((info, i) => {
     const slotY = i === 0 ? CARD_H + GAP : 0; // PDF y runs up: front on top, back below
+    // An image XObject fills a 1x1 unit square scaled by cm, so the cm factors
+    // must be the drawn size in POINTS, not points-per-pixel.
     const s = Math.max(CARD_W / info.w, CARD_H / info.h);
-    const dx = Math.min(0, (CARD_W - info.w * s) / 2);
-    const dy = Math.min(slotY, slotY + (CARD_H - info.h * s) / 2);
-    return `q 0 ${fmtN(slotY)} ${fmtN(CARD_W)} ${fmtN(CARD_H)} re W n ${fmtN(s)} 0 0 ${fmtN(s)} ${fmtN(dx)} ${fmtN(dy)} cm /Im${i} Do Q`;
+    const drawW = info.w * s;
+    const drawH = info.h * s;
+    const dx = (CARD_W - drawW) / 2;
+    const dy = slotY + (CARD_H - drawH) / 2;
+    return `q 0 ${fmtN(slotY)} ${fmtN(CARD_W)} ${fmtN(CARD_H)} re W n ${fmtN(drawW)} 0 0 ${fmtN(drawH)} ${fmtN(dx)} ${fmtN(dy)} cm /Im${i} Do Q`;
   });
   const content = draws.join("\n") + "\n";
   const clen = enc_.encode(content).length;
