@@ -490,19 +490,21 @@ function buildCardPdf(front: Uint8Array, back: Uint8Array, gapMm: number): Uint8
 
 async function docsCard(req: Request): Promise<Response> {
   try {
-    const body = await req.json().catch(() => ({})) as { front?: string; back?: string; gapMm?: number; filename?: string };
-    if (!body.front || !body.back) return j(400, { error: "front and back image urls required" });
+    const body = await req.json().catch(() => ({})) as { spec?: { front?: string; back?: string; gapMm?: number; filename?: string }; front?: string; back?: string; gapMm?: number; filename?: string };
+    // The SDK wraps every docs.* payload in { spec: {...} }; accept both shapes.
+    const b = (body.spec && typeof body.spec === "object") ? body.spec : body;
+    if (!b.front || !b.back) return j(400, { error: "front and back image urls required" });
     const fetchImg = async (u: string): Promise<Uint8Array> => {
       if (u.startsWith("data:")) return Uint8Array.from(atob(u.split(",")[1]), (c) => c.charCodeAt(0));
       const r = await fetch(u);
       if (!r.ok) throw new Error(`image fetch failed ${r.status}`);
       return new Uint8Array(await r.arrayBuffer());
     };
-    const [front, back] = await Promise.all([fetchImg(String(body.front)), fetchImg(String(body.back))]);
-    const gap = Math.min(20, Math.max(0, Number(body.gapMm) || 4));
+    const [front, back] = await Promise.all([fetchImg(String(b.front)), fetchImg(String(b.back))]);
+    const gap = Math.min(20, Math.max(0, Number(b.gapMm) || 4));
     const pdf = buildCardPdf(front, back, gap);
     const owner = uidFrom(req, {});
-    const name = String(body.filename || "card.pdf");
+    const name = String(b.filename || body.filename || "card.pdf");
     const path = await storeBytes(pdf, owner, name, "application/pdf");
     return j(200, { bucket: BUCKET, path, filename: name, sizeBytes: pdf.length, url: `${URL_}/storage/v1/object/public/${BUCKET}/${path}` });
   } catch (e) {
