@@ -207,7 +207,7 @@ export default function DocumentView() {
           </button>
         )}
         <div className="mt-4 flex gap-2">
-          <button onClick={exportPdf} disabled={!!busy} className="btn-primary flex-1 !text-[13px]">
+          <button onClick={exportPdf} disabled={!!busy} className={`${doc.cardPdf ? 'btn-ghost' : 'btn-primary'} flex-1 !text-[13px]`}>
             {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
             تنزيل PDF
           </button>

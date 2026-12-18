@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { HashRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom'
-import { ScanLine, LibraryBig, UserRound, Sparkles } from 'lucide-react'
+import { ScanLine, LibraryBig, UserRound } from 'lucide-react'
 import { auth } from './lib/auth'
 import Capture from './pages/Capture'
 import Edit from './pages/Edit'
@@ -88,16 +88,6 @@ function Shell() {
                 </NavLink>
               ))}
             </nav>
-
-            <div className="mt-auto rounded-2xl border border-white/10 bg-gradient-to-b from-[#17140F] to-[#12100C] p-3.5">
-              <div className="flex items-center gap-1.5 text-primary">
-                <Sparkles size={14} />
-                <span className="text-[11px] font-semibold">نصيحة</span>
-              </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-[#EDE7DC]/40">
-                خلي الورقة على سطح غامق — الكشف التلقائي للحواف بيشتغل أدق.
-              </p>
-            </div>
           </aside>
         )}
 

@@ -86,6 +86,10 @@ export default function Capture() {
   }
 
   async function capture() {
+    if (mode === 'card' && card.front && card.back) {
+      setNotice('الوش والضهر جاهزين — اعملي المستند، أو امسحي جهة عشان تعيدي تصويرها.')
+      return
+    }
     const v = videoRef.current
     if (!v || !v.videoWidth) {
       setNotice('الكاميرا لسه بتفتح… جرّبي تاني أو استخدمي زر الصور.')
@@ -309,14 +313,6 @@ export default function Capture() {
               >
                 <ScanLine size={26} />
               </button>
-
-              <button
-                onClick={() => camInputRef.current && camInputRef.current.click()}
-                className="btn-ghost flex-col !gap-1 !px-3 !py-2.5 flex-1 max-w-[110px]"
-              >
-                <Camera size={19} />
-                <span className="text-[11px]">كاميرا الجهاز</span>
-              </button>
             </div>
 
             {notice && (
@@ -368,22 +364,6 @@ export default function Capture() {
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="text-[12px] font-medium">{label}</p>
-                          <div className="mt-1.5 flex items-center gap-1.5">
-                            <button
-                              onClick={() => (cameraReady ? capture() : camInputRef.current && camInputRef.current.click())}
-                              disabled={busy}
-                              className="btn-ghost !gap-1 !px-2.5 !py-1.5 !text-[11px]"
-                            >
-                              <Camera size={13} /> تصوير
-                            </button>
-                            <button
-                              onClick={() => galleryRef.current && galleryRef.current.click()}
-                              disabled={busy}
-                              className="btn-ghost !gap-1 !px-2.5 !py-1.5 !text-[11px]"
-                            >
-                              <ImageIcon size={13} /> من الصور
-                            </button>
-                          </div>
                         </div>
                         {page && (
                           <button
@@ -453,7 +433,8 @@ export default function Capture() {
             </div>
             )}
 
-                        <div className="card p-4">
+                        {(mode === 'card' ? !cardReady : pages.length === 0) && (
+            <div className="card p-4">
               <div className="flex items-center gap-2">
                 <Sparkles size={16} className="text-primary" />
                 <h2 className="text-sm font-semibold">نصايح لمسحة نضيفة</h2>
@@ -465,6 +446,7 @@ export default function Capture() {
                 <li>• بعد التصوير تقدرين تسحبي الأربع زوايا بإيدك.</li>
               </ul>
             </div>
+            )}
           </div>
         </div>
       </div>
