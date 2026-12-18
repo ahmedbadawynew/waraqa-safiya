@@ -97,7 +97,8 @@ export default function Edit() {
         return
       }
       scanSession.setRaw(null)
-      navigate('/')
+      // Back to the scanner with the camera already opening for the next page.
+      navigate('/', { state: { autoCam: true } })
     } catch (e) {
       setError('تعذّر تجهيز الصفحة، جرّبي تاني.')
     } finally {

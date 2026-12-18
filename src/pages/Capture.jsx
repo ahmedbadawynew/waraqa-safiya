@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import {
   Camera,
@@ -19,12 +19,23 @@ import { db } from '../lib/db'
 import { docs } from '../lib/docs'
 import { storage } from '../lib/storage'
 import { scanSession, useScanSession } from '../hooks/scanSession'
-import { createCanvas, detectCorners, imageToCanvas, canvasToDataUrl, loadImageFile, MAX_RAW } from '../hooks/scan'
+import {
+  createCanvas,
+  detectCorners,
+  imageToCanvas,
+  canvasToDataUrl,
+  canvasToBlob,
+  loadImageFile,
+  warpCanvas,
+  filterCanvas,
+  MAX_RAW,
+} from '../hooks/scan'
 import { defaultTitle, pagesLabel } from '../hooks/format'
 
 export default function Capture() {
   const { pages, mode, card } = useScanSession()
   const navigate = useNavigate()
+  const location = useLocation()
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const camInputRef = useRef(null)
@@ -38,6 +49,18 @@ export default function Capture() {
   const [title, setTitle] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+
+  // After "إضافة صفحة" the editor sends the user back here to shoot the next
+  // page of the same document: open the camera for them right away.
+  const autoCamDoneRef = useRef(false)
+  useEffect(() => {
+    if (autoCamDoneRef.current) return
+    if (location.state && location.state.autoCam && pages.length > 0) {
+      autoCamDoneRef.current = true
+      startCamera()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // The camera stays off until it is needed: the page opens without touching
   // getUserMedia (no permission prompt, no camera light, no battery drain).
@@ -81,6 +104,54 @@ export default function Capture() {
     }
   }
 
+  async function processCardShot(srcCanvas) {
+    // Card shots are landscape by design: crop the middle of the frame to the
+    // card's 85.6 x 54 ratio, straighten and brighten automatically, then file
+    // the shot into the next free side — no detour through the corner editor,
+    // so the flow is: front -> back -> save.
+    const target = 85.6 / 54
+    const w = srcCanvas.width
+    const h = srcCanvas.height
+    let cw = w
+    let ch = Math.round(w / target)
+    if (ch > h) {
+      ch = h
+      cw = Math.round(h * target)
+    }
+    const cropped = createCanvas(cw, ch)
+    cropped
+      .getContext('2d')
+      .drawImage(srcCanvas, Math.round((w - cw) / 2), Math.round((h - ch) / 2), cw, ch, 0, 0, cw, ch)
+    const scaled = imageToCanvas(cropped, MAX_RAW)
+    let corners = detectCorners(scaled)
+    if (!corners) {
+      const dx = scaled.width * 0.02
+      const dy = scaled.height * 0.02
+      corners = [
+        { x: dx, y: dy },
+        { x: scaled.width - dx, y: dy },
+        { x: scaled.width - dx, y: scaled.height - dy },
+        { x: dx, y: scaled.height - dy },
+      ]
+    }
+    let warped = scaled
+    try {
+      warped = warpCanvas(scaled, corners)
+    } catch (e) {
+      /* keep the plain crop if straightening fails */
+    }
+    const filtered = filterCanvas(warped, 'auto')
+    const blob = await canvasToBlob(filtered, 0.9)
+    const thumbUrl = canvasToDataUrl(filtered, 320, 0.72)
+    const page = {
+      id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      blob,
+      url: URL.createObjectURL(blob),
+      thumbUrl,
+    }
+    return scanSession.addPage(page)
+  }
+
   function openEditor(canvas) {
     const corners = detectCorners(canvas)
     scanSession.setRaw({ canvas, previewUrl: canvasToDataUrl(canvas, 1200), corners })
@@ -89,7 +160,7 @@ export default function Capture() {
 
   async function capture() {
     if (mode === 'card' && card.front && card.back) {
-      setNotice('الوش والضهر جاهزين — اعملي المستند، أو امسحي جهة عشان تعيدي تصويرها.')
+      setNotice('الوش والضهر جاهزين — اضغط حفظ في الأسفل، أو امسحي جهة عشان تعيدي تصويرها.')
       return
     }
     const v = videoRef.current
@@ -103,7 +174,12 @@ export default function Capture() {
       await new Promise((r) => setTimeout(r, 30))
       const frame = createCanvas(v.videoWidth, v.videoHeight)
       frame.getContext('2d').drawImage(v, 0, 0)
-      openEditor(imageToCanvas(frame, MAX_RAW))
+      if (mode === 'card') {
+        const went = await processCardShot(frame)
+        setNotice(went === 'back' ? 'تمام! الاتنين جاهزين — اضغط حفظ في الأسفل.' : 'اتصوّر الوش ✅ دلوك صوّر الضهر.')
+      } else {
+        openEditor(imageToCanvas(frame, MAX_RAW))
+      }
     } catch (e) {
       setNotice('مش قادرين نلتقط الصورة، جرّبي تاني.')
     } finally {
@@ -124,7 +200,12 @@ export default function Capture() {
     setNotice('')
     try {
       const img = await loadImageFile(file)
-      openEditor(imageToCanvas(img, MAX_RAW))
+      if (mode === 'card') {
+        const went = await processCardShot(img)
+        setNotice(went === 'back' ? 'تمام! الاتنين جاهزين — اضغط حفظ في الأسفل.' : 'اتصوّر الوش ✅ دلوك صوّر الضهر.')
+      } else {
+        openEditor(imageToCanvas(img, MAX_RAW))
+      }
     } catch (err) {
       setNotice('تعذّر فتح الصورة، جرّبي صورة تانية.')
     } finally {
@@ -238,7 +319,7 @@ export default function Capture() {
           {/* camera card */}
           <div className="reveal" style={{ animationDelay: '60ms' }}>
             <div className="relative overflow-hidden rounded-[28px] border border-white/10 bg-black">
-              <div className="relative aspect-[3/4] sm:aspect-[4/3] lg:aspect-[4/3]">
+              <div className={`relative ${mode === 'card' ? 'aspect-[85.6/54]' : 'aspect-[3/4] sm:aspect-[4/3] lg:aspect-[4/3]'}`}>
                 <video
                   ref={videoRef}
                   playsInline
@@ -260,7 +341,7 @@ export default function Capture() {
                         <div className="absolute inset-x-0 top-0 h-[2px] animate-scanline bg-gradient-to-r from-transparent via-primary to-transparent" />
                       </div>
                       <p className="absolute inset-x-0 bottom-3 text-center text-[11px] font-medium text-white/70">
-                        حطّي الورقة جوه الإطار وخلي الإضاءة متساوية
+                        {mode === 'card' ? 'حطّي البطاقة جوه الإطار بالعرض — الوش الأول وبعدين الضهر' : 'حطّي الورقة جوه الإطار وخلي الإضاءة متساوية'}
                       </p>
                     </div>
                   </>
