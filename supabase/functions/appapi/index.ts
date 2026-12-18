@@ -359,6 +359,10 @@ function buildImagesPdf(images: Uint8Array[]): Uint8Array {
     push(`\nendobj\n`);
   };
   const kids = infos.map((_, i) => 5 + i * 3);
+  // The %PDF- header is mandatory: without it readers treat the file as
+  // damaged (Adobe Reader refuses it outright). The binary-marker comment
+  // follows the spec so transfers treat the file as binary.
+  push("%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n");
   pushObj(1, [`<< /Type /Catalog /Pages 2 0 R >>`]);
   pushObj(2, [`<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`]);
   infos.forEach((info, i) => {
@@ -373,9 +377,10 @@ function buildImagesPdf(images: Uint8Array[]): Uint8Array {
     pushObj(pageN, [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${info.w} ${info.h}] /Resources << /XObject << /Im${i} ${imgN} 0 R >> >> /Contents ${contentN} 0 R >>`]);
   });
   const maxObj = 2 + infos.length * 3;
+  const xrefStart = pos; // startxref must point at the xref keyword itself
   push(`xref\n0 ${maxObj + 1}\n0000000000 65535 f \n`);
   for (let n = 1; n <= maxObj; n++) push(`${String(offsets[n]).padStart(10, "0")} 00000 n \n`);
-  push(`trailer\n<< /Size ${maxObj + 1} /Root 1 0 R >>\nstartxref\n${pos}\n%%EOF`);
+  push(`trailer\n<< /Size ${maxObj + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`);
   const total = chunks.reduce((n, c) => n + (typeof c === "string" ? new TextEncoder().encode(c).length : c.length), 0);
   const out = new Uint8Array(total);
   let o = 0;
