@@ -130,22 +130,23 @@ export default function DocumentView() {
     if (!doc || busy) return
     setBusy('img')
     setError('')
-    try {
-      for (let i = 0; i < pages.length; i++) {
+    // One image at a time with a small gap — browsers drop rapid-fire
+    // downloads, and a single failure must not skip the rest.
+    let saved = 0
+    for (let i = 0; i < pages.length; i++) {
+      try {
         await download.saveImage(pages[i], `${safeName(doc.title)}-${i + 1}.jpg`)
+        saved++
+      } catch (e) {
+        /* keep going; the count below reports the misses */
       }
-    } catch (e) {
-      // A download that dies with no status is the connection itself (timeout
-      // or drop mid-fetch), not the app: say that, so the retry reads as
-      // "wait for a steadier link" rather than "the app broke".
-      if (!e.status && (e.code === 'TIMEOUT' || e.code === 'NETWORK')) {
-        setError('الاتصال بطيء أو انقطع أثناء التنزيل. جرّبي تاني لما تثبت الشبكة.')
-      } else {
-        setError('تعذّر تنزيل الصور، جرّبي تاني.')
-      }
-    } finally {
-      setBusy('')
+      await new Promise((r) => setTimeout(r, 500))
     }
+    setBusy('')
+    if (saved < pages.length) {
+      setError(`اتحفظت ${saved} من ${pages.length} صور — جرّبي تاني للباقي.`)
+    }
+  }
   }
 
   async function saveRename() {

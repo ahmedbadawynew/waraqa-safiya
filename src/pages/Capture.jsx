@@ -16,7 +16,10 @@ import {
   RotateCcw,
   Wand2,
   FileDown,
+  Pencil,
+  Maximize2,
 } from 'lucide-react'
+import CornerEditor from '../components/CornerEditor'
 import { db } from '../lib/db'
 import { docs } from '../lib/docs'
 import { storage } from '../lib/storage'
@@ -58,6 +61,8 @@ export default function Capture() {
   const [finishOpen, setFinishOpen] = useState(false) // document finish: filter + save choice
   const [finishFilter, setFinishFilter] = useState('auto')
   const [applying, setApplying] = useState(false)
+  const [saveProgress, setSaveProgress] = useState('')
+  const [manualEdit, setManualEdit] = useState(null) // { target: 'card' | pageIndex, canvas, src, corners }
   const cardPreviewRef = useRef(null)
   const finishPreviewRef = useRef(null)
 
@@ -227,6 +232,7 @@ export default function Capture() {
       url: URL.createObjectURL(blob),
       thumbUrl,
       rawCanvas: warped,
+      filter,
     }
   }
 
@@ -371,6 +377,7 @@ export default function Capture() {
     if (saving || !pages.length) return
     setSaving(true)
     setSaveError('')
+    setSaveProgress('')
     try {
       const urls = []
       for (let i = 0; i < pages.length; i++) {
@@ -384,26 +391,75 @@ export default function Capture() {
         id,
       )
       scanSession.reset()
-      setModalOpen(false)
-      // "حفظ صور": every page of this document lands on the device as its own
-      // image file.
+      // "حفظ صور": EVERY page of this document lands on the device as its own
+      // image file. Downloads run one at a time with a small gap — browsers
+      // drop rapid-fire downloads, and one failure must not skip the rest.
       const name = (title.trim() || defaultTitle()).replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 60) || 'مستند'
-      try {
-        for (let i = 0; i < urls.length; i++) {
+      let saved = 0
+      for (let i = 0; i < urls.length; i++) {
+        setSaveProgress(`بنحفظ الصور ${i + 1} من ${urls.length}…`)
+        try {
           await download.saveImage(urls[i], `${name}-${i + 1}.jpg`)
+          saved++
+        } catch (e) {
+          /* one image failing must not stop the rest */
         }
-      } catch (e) {
-        /* the document is saved; single images can be downloaded from its page */
+        await new Promise((r) => setTimeout(r, 500))
       }
-      navigate(`/doc/${id}`, { replace: true })
+      setSaveProgress('')
+      setModalOpen(false)
+      if (saved === urls.length) {
+        navigate(`/doc/${id}`, { replace: true })
+      } else {
+        setNotice(`اتحفظت ${saved} من ${urls.length} صور — الباقي تنزّله من صفحة المستند بزرار «حفظ الصور».`)
+      }
     } catch (err) {
       setSaveError(err && err.say ? err.say : 'تعذّر حفظ الصور، جرّبي تاني.')
+      setSaveProgress('')
     } finally {
       setSaving(false)
     }
   }
 
-  function openSave() {
+  // ── manual edges ────────────────────────────────────────────────────────
+  // Auto detection runs on every shot, but the corners stay adjustable: the
+  // user can drag them by hand on any shot before it is filed.
+  function openCardManual() {
+    if (!pendingCard) return
+    const c = pendingCard.warped
+    setManualEdit({ target: 'card', canvas: c, src: canvasToDataUrl(c, 1200), corners: fallbackCorners(c) })
+  }
+
+  function openPageManual(i) {
+    const p = pages[i]
+    if (!p || !p.rawCanvas) return
+    setManualEdit({ target: i, canvas: p.rawCanvas, src: canvasToDataUrl(p.rawCanvas, 1200), corners: fallbackCorners(p.rawCanvas) })
+  }
+
+  async function confirmManualEdit() {
+    const m = manualEdit
+    if (!m || applying) return
+    setApplying(true)
+    try {
+      const warped = warpCanvas(m.canvas, m.corners)
+      if (m.target === 'card') {
+        setPendingCard({ warped })
+      } else {
+        const p = pages[m.target]
+        const rebuilt = await pageFromCanvas(warped, (p && p.filter) || 'auto')
+        const arr = pages.slice()
+        arr[m.target] = rebuilt
+        scanSession.setPages(arr)
+      }
+      setManualEdit(null)
+    } catch (e) {
+      setNotice('تعذّر تطبيق الحدود، جرّبي تاني.')
+    } finally {
+      setApplying(false)
+    }
+  }
+
+  function openSave() {  function openSave() {
     setTitle(defaultTitle())
     setSaveError('')
     setModalOpen(true)
@@ -729,6 +785,13 @@ export default function Capture() {
                         >
                           <Trash2 size={12} />
                         </button>
+                        <button
+                          onClick={() => openPageManual(i)}
+                          className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white/80"
+                          aria-label="تعديل حدود الصفحة"
+                        >
+                          <Pencil size={12} />
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -829,6 +892,12 @@ export default function Capture() {
                   </button>
                 ))}
               </div>
+              <button
+                onClick={openCardManual}
+                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-white/10 py-2.5 text-center text-[12px] text-[#EDE7DC]/60 hover:bg-white/5"
+              >
+                <Pencil size={14} /> تعديل الحدود يدوي
+              </button>
               <button onClick={confirmCardShot} className="btn-primary mt-4 w-full">
                 <Check size={17} /> تمام — إضافة لجهة البطاقة
               </button>
@@ -896,6 +965,64 @@ export default function Capture() {
           document.getElementById('app-shell') || document.body,
         )}
 
+      {manualEdit &&
+        createPortal(
+          <div className="fixed inset-0 z-[70] flex flex-col bg-black/90" style={{ height: 'var(--visual-height, 100dvh)' }}>
+            <div className="shrink-0 px-4 pb-2 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)]">
+              <div className="mx-auto flex w-full max-w-3xl items-center justify-between">
+                <h3 className="u-display text-[15px] font-semibold">حدّد حدود الصورة</h3>
+                <button onClick={() => setManualEdit(null)} className="text-[#EDE7DC]/50" aria-label="إغلاق">
+                  <X size={20} />
+                </button>
+              </div>
+              <p className="mx-auto mt-1 w-full max-w-3xl text-[11px] text-[#EDE7DC]/45">
+                اسحب الدواير الأربعة على زوايا الصورة.
+              </p>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-2">
+              <div className="mx-auto w-full max-w-3xl overflow-hidden rounded-2xl border border-white/10 bg-black">
+                <CornerEditor
+                  src={manualEdit.src}
+                  width={manualEdit.canvas.width}
+                  height={manualEdit.canvas.height}
+                  corners={manualEdit.corners}
+                  onChange={(c) => setManualEdit({ ...manualEdit, corners: c })}
+                />
+              </div>
+              <div className="mx-auto mt-2 flex w-full max-w-3xl gap-2">
+                <button
+                  onClick={() => setManualEdit({ ...manualEdit, corners: detectCorners(manualEdit.canvas) || manualEdit.corners })}
+                  className="btn-ghost flex-1 !text-[12px]"
+                >
+                  <Wand2 size={15} /> كشف تلقائي
+                </button>
+                <button
+                  onClick={() => setManualEdit({ ...manualEdit, corners: fallbackCorners(manualEdit.canvas) })}
+                  className="btn-ghost flex-1 !text-[12px]"
+                >
+                  <Maximize2 size={15} /> الإطار كله
+                </button>
+              </div>
+            </div>
+            <div className="shrink-0 border-t border-white/10 bg-[#0C0B09]/95 px-4 py-3 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]">
+              <div className="mx-auto w-full max-w-3xl">
+                <button onClick={confirmManualEdit} disabled={applying} className="btn-primary w-full">
+                  {applying ? (
+                    <>
+                      <Loader2 size={17} className="animate-spin" /> بتطبيق الحدود…
+                    </>
+                  ) : (
+                    <>
+                      <Check size={17} /> تمّ
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.getElementById('app-shell') || document.body,
+        )}
+
       {modalOpen &&
         createPortal(
           <div
@@ -958,6 +1085,9 @@ export default function Capture() {
                     حفظ صور
                   </button>
                 </div>
+              )}
+              {saving && saveProgress && (
+                <p className="mt-2 text-center text-[12px] text-[#EDE7DC]/60">{saveProgress}</p>
               )}
               <p className="mt-2 text-center text-[11px] text-[#EDE7DC]/35">
                 {mode === 'card'
