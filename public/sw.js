@@ -1,6 +1,6 @@
 // Minimal service worker: keeps the app installable and lets it open
 // offline to the last-seen shell. Online behaviour is unchanged (network-first).
-const CACHE = "waraqa-safiya-shell-v1";
+const CACHE = "waraqa-safiya-shell-v2";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
