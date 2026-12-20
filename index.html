@@ -1,204 +1,842 @@
 <!DOCTYPE html>
-<html lang="en" translate="no">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <!-- Block Google Translate: it rewrites React-owned DOM text nodes, which
-         crashes reconciliation (removeChild on replaced nodes) → white screen.
-         Apps are generated in the builder's own language; a crash is strictly
-         worse than no in-place translation. -->
-    <meta name="google" content="notranslate" />
-    <title>ورقة صافية</title>
-    <meta name="theme-color" content="#3B82F6" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="manifest" href="manifest.json" />
-    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <style>
-      :root {
-        --sat: env(safe-area-inset-top, 0px);
-        --sab: env(safe-area-inset-bottom, 0px);
-        --sal: env(safe-area-inset-left, 0px);
-        --sar: env(safe-area-inset-right, 0px);
-      }
-      html {
-        min-height: calc(100% + var(--sat));
-        -webkit-tap-highlight-color: transparent;
-        -webkit-overflow-scrolling: touch;
-        touch-action: manipulation;
-      }
-      html, body { overscroll-behavior: none; margin: 0; }
-      body { min-height: 100dvh; overflow: hidden; background: rgb(var(--color-bg, 255 255 255)); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-      input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }
-      /* Platform shell lives on #app-shell so AI-authored `#root { ... }` rules
-         can't override platform positioning. #app-shell > #root is (0,2,0) which
-         beats AI's (0,1,0) #root selectors via specificity. */
-      #app-shell { display: contents; }
-      #app-shell > #root { position: fixed; top: 0; left: 0; right: 0; bottom: 0; }
-      /* DELETED 2026-07-26 — do not re-add. Same rule, same reason as the
-         phone shell (see preview-template/index.html for the full note); it hit
-         responsive-era apps ~10x harder (9.6% vs 1.0%) because this era's
-         aside+content+nav sibling layout leaves the fixed bar's position among
-         the children arbitrary. docs/_deadtap-shell38-audit-2026-07-26.md */
-      /* RESPONSIVE-ERA SHELL (experiment / ship reference).
-         The phone-era shell clamped #app-shell to a centered 390px bezel at
-         >=480px. This variant removes that clamp entirely: #root fills the
-         viewport at every width and the app's own responsive layout (its
-         sm:/md:/lg: breakpoints) does the work. Safe-area vars stay (they
-         resolve to 0 on desktop, harmless). Nothing else changes. */
-    </style>
-  </head>
-  <body>
-    <div id="app-shell"><div id="root"></div></div>
-    <script>
-    // ── Error capture ──
-    // Runs BEFORE module scripts so it catches ESM linking errors
-    // (e.g. "does not provide an export named 'X'") that would otherwise
-    // kill the module graph before any in-module listeners are registered.
-    ;(function() {
-      var seen = new Set()
-      window.__whackaErrors = window.__whackaErrors || []
-      // Vite HMR transport noise (C8): the preview proxy never forwards the HMR
-      // websocket, so the injected vite client fails to connect on EVERY load
-      // and console.errors about it. Pure environment noise — never an app
-      // error. Mirror of PREVIEW_NOISE_RE in src/lib/preview/noise-filter.ts
-      // (the chat route filters server-side with the same list); keep the two
-      // literals identical — scripts/_test-preview-noise-filter.ts pins them.
-      // Anchored to the "[vite] " prefix so an app's own websocket errors are
-      // never swallowed.
-      var NOISE_RE = /^\[vite\] (?:failed to connect to websocket|server connection lost|direct websocket connection fallback)/i
-      function report(msg, source) {
-        if (!msg) return
-        // Drop non-actionable noise before it costs a round-trip or a seen-slot:
-        // the opaque cross-origin "Script error." (browser redacts all detail)
-        // and library INFO:/DEBUG:/LOG: console lines (e.g. TFLite XNNPACK, routed
-        // to console.error by Emscripten). Mirrors the server-side guard in
-        // app-health.ts so old + new apps stay consistent.
-        var _m = String(msg).trim()
-        if (/^script error\.?$/i.test(_m) || /^(INFO|DEBUG|LOG):/i.test(_m)) return
-        if (NOISE_RE.test(_m)) return
-        if (seen.has(msg)) return
-        seen.add(msg)
-        if (seen.size > 50) seen.clear()
-        try {
-          window.parent.postMessage({ type: 'preview-error', error: { message: msg, source: source } }, '*')
-        } catch(e) {}
-        // Buffer for the published-app server reporter (_client-report.js), which
-        // loads as a module afterwards and drains this; also forward live if it's
-        // already installed. Caught here even if it happened before module load.
-        try {
-          window.__whackaErrors.push({ message: msg, source: source })
-          if (window.__whackaErrors.length > 50) window.__whackaErrors.shift()
-        } catch(e) {}
-        try { if (window.__whackaReportToServer) window.__whackaReportToServer(msg, source) } catch(e) {}
-      }
-      window.__previewReport = report
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f5132">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>ورقة صافية — ماسح مستندات</title>
+<style>
+  :root{
+    --green:#0f5132; --green2:#146c43; --bg:#f4f6f4; --card:#fff;
+    --ink:#1c2420; --mut:#6b7670; --line:#dde4de; --danger:#b3261e;
+    --radius:16px;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Arabic",Tahoma,sans-serif}
+  body{max-width:640px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column}
+  header{background:var(--green);color:#fff;padding:14px 16px;display:flex;align-items:center;gap:12px;
+    padding-top:calc(14px + env(safe-area-inset-top))}
+  header h1{font-size:19px;margin:0;font-weight:700;flex:1}
+  header .sub{font-size:12px;opacity:.85}
+  #backBtn{background:rgba(255,255,255,.15);border:0;color:#fff;font-size:15px;
+    padding:8px 14px;border-radius:10px;cursor:pointer;display:none}
+  main{flex:1;padding:16px;display:flex;flex-direction:column;gap:14px}
+  .screen{display:none;flex-direction:column;gap:14px}
+  .screen.active{display:flex}
+  .bigbtn{display:flex;align-items:center;gap:16px;width:100%;text-align:right;cursor:pointer;
+    background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:22px 18px;font-size:20px;font-weight:700;color:var(--ink)}
+  .bigbtn .ic{font-size:34px;line-height:1}
+  .bigbtn small{display:block;font-size:13px;font-weight:400;color:var(--mut);margin-top:4px}
+  .bigbtn:active{background:#e9f2ec}
+  .btn{background:var(--green2);color:#fff;border:0;border-radius:12px;padding:14px 18px;
+    font-size:16px;font-weight:700;cursor:pointer;width:100%}
+  .btn:active{opacity:.85}
+  .btn.secondary{background:#fff;color:var(--green);border:1.5px solid var(--green2)}
+  .btn.ghost{background:transparent;color:var(--mut);border:1px solid var(--line)}
+  .btn.danger{background:#fff;color:var(--danger);border:1.5px solid var(--danger)}
+  .btn:disabled{opacity:.45}
+  .row{display:flex;gap:10px}
+  .row>.btn{flex:1}
+  .hint{color:var(--mut);font-size:14px;text-align:center;line-height:1.7}
+  .stepTitle{font-size:18px;font-weight:700;text-align:center}
+  /* الكاميرا */
+  #camWrap{position:relative;background:#000;border-radius:var(--radius);overflow:hidden;aspect-ratio:3/4}
+  #camVideo{width:100%;height:100%;object-fit:cover;display:block}
+  #camMsg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    color:#fff;text-align:center;padding:24px;line-height:1.9;background:rgba(0,0,0,.75);font-size:15px}
+  .shutterRow{display:flex;align-items:center;justify-content:center;gap:26px}
+  #shutter{width:74px;height:74px;border-radius:50%;background:#fff;border:5px solid var(--green2);
+    cursor:pointer;flex:none}
+  #shutter:active{background:#cfe5d8}
+  .roundBtn{width:52px;height:52px;border-radius:50%;background:var(--card);border:1px solid var(--line);
+    font-size:22px;cursor:pointer;flex:none}
+  /* تعديل الحدود */
+  #cornerWrap{position:relative;border-radius:var(--radius);overflow:hidden;background:#222;touch-action:none}
+  #cornerImg{display:block;width:100%}
+  #cornerSvg{position:absolute;inset:0;width:100%;height:100%}
+  .handle{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;
+    background:rgba(20,108,67,.25);border:2.5px solid #fff;box-shadow:0 0 0 2px var(--green2);
+    cursor:grab;touch-action:none;z-index:3}
+  .handle::after{content:"";position:absolute;inset:11px;border-radius:50%;background:#fff}
+  /* التحسين */
+  #enhCanvas{width:100%;border-radius:var(--radius);border:1px solid var(--line);background:#fff}
+  .seg{display:flex;background:#e6ece7;border-radius:12px;padding:4px;gap:4px}
+  .seg button{flex:1;border:0;background:transparent;padding:11px 4px;border-radius:9px;
+    font-size:15px;font-weight:600;color:var(--mut);cursor:pointer}
+  .seg button.on{background:#fff;color:var(--green);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+  label.slider{display:flex;align-items:center;gap:12px;font-size:14px;color:var(--mut)}
+  label.slider input{flex:1;accent-color:var(--green2);height:32px}
+  /* الصفحات والمكتبة */
+  .pageItem{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);
+    border-radius:var(--radius);padding:10px;align-items:center}
+  .pageItem img{width:64px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:#fff}
+  .pageItem .meta{flex:1;min-width:0}
+  .pageItem .name{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pageItem .date{font-size:12px;color:var(--mut);margin-top:3px}
+  .iconBtn{background:#eef3ef;border:0;border-radius:9px;width:40px;height:40px;font-size:17px;cursor:pointer;flex:none}
+  .empty{text-align:center;color:var(--mut);padding:44px 16px;line-height:1.9}
+  #combinedPreview{width:100%;border-radius:var(--radius);border:1px solid var(--line);background:#fff}
+  #toast{position:fixed;bottom:calc(22px + env(safe-area-inset-bottom));right:50%;transform:translateX(50%);
+    background:#1c2420;color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;
+    opacity:0;pointer-events:none;transition:opacity .25s;z-index:50;max-width:92vw;text-align:center}
+  #toast.show{opacity:1}
+  footer{text-align:center;color:var(--mut);font-size:12px;padding:10px}
+</style>
+</head>
+<body>
+<header>
+  <button id="backBtn">→ رجوع</button>
+  <div style="flex:1">
+    <h1>ورقة صافية</h1>
+    <div class="sub">ماسح مستندات وبطاقات — على جهازك بس، من غير حسابات</div>
+  </div>
+</header>
 
-      window.addEventListener('error', function(e) {
-        report(e.message, e.filename ? e.filename + ':' + e.lineno + ':' + e.colno : undefined)
-      })
+<main>
+  <!-- الرئيسية -->
+  <section id="scr-home" class="screen active">
+    <button class="bigbtn" id="btnDoc"><span class="ic">📄</span>
+      <span>مسح مستند<small>صفحات متعددة، وحفظ PDF أو صور</small></span></button>
+    <button class="bigbtn" id="btnCard"><span class="ic">🪪</span>
+      <span>مسح بطاقة<small>وش وضهر البطاقة، بمقاسها الطبيعي</small></span></button>
+    <button class="bigbtn" id="btnLib"><span class="ic">🗂️</span>
+      <span>المكتبة<small>المستندات المحفوظة على الجهاز</small></span></button>
+    <p class="hint">كل حاجة بتتخزن على موبايلك بس. مفيش رفع على سيرفر ولا تسجيل دخول.</p>
+  </section>
 
-      window.addEventListener('unhandledrejection', function(e) {
-        var reason = e.reason
-        report(reason && reason.message ? reason.message : String(reason), 'unhandledrejection')
-      })
+  <!-- التصوير -->
+  <section id="scr-capture" class="screen">
+    <div class="stepTitle" id="capTitle">صوّر المستند</div>
+    <div id="camWrap">
+      <video id="camVideo" autoplay playsinline muted></video>
+      <div id="camMsg"></div>
+    </div>
+    <div class="shutterRow">
+      <button class="roundBtn" id="torchBtn" title="الكشاف" style="display:none">🔦</button>
+      <button id="shutter" title="تصوير"></button>
+      <button class="roundBtn" id="galleryBtn" title="من المعرض">🖼️</button>
+    </div>
+    <button class="btn secondary" id="galleryBtn2">اختيار صورة من المعرض</button>
+    <input type="file" id="fileInput" accept="image/*" hidden>
+  </section>
 
-      window.addEventListener('vite:error', function(e) {
-        var err = e.detail && e.detail.err
-        if (err) {
-          var msg = err.message || String(err)
-          var frame = (err.frame || err.loc) ? ((err.id || '') + ':' + ((err.loc && err.loc.line) || '')) : err.id
-          report(msg, frame || 'vite:error')
-        }
-      })
+  <!-- تعديل الحدود -->
+  <section id="scr-corners" class="screen">
+    <div class="stepTitle">ظبط حدود الصورة</div>
+    <p class="hint" style="margin:0">اسحب النقط الأربع على أركان الورقة بالظبط</p>
+    <div id="cornerWrap">
+      <img id="cornerImg" alt="">
+      <svg id="cornerSvg"><polygon id="cornerPoly" fill="rgba(20,108,67,.18)"
+        stroke="#2ea36b" stroke-width="2.5"/></svg>
+    </div>
+    <div class="row">
+      <button class="btn secondary" id="noCropBtn">بدون قص</button>
+      <button class="btn" id="cropBtn">قص وتعديل المنظور</button>
+    </div>
+  </section>
 
-      // Vite 5+ shows transform errors via a <vite-error-overlay> custom element
-      // in Shadow DOM — no console.error, no vite:error CustomEvent. Watch for
-      // it being mounted and pluck the message out.
-      function _reportOverlay(el) {
-        try {
-          var sr = el.shadowRoot
-          if (!sr) return
-          var msgEl = sr.querySelector('.message-body') || sr.querySelector('pre.message') || sr.querySelector('pre') || sr
-          var fileEl = sr.querySelector('.file-link') || sr.querySelector('.file')
-          var msg = (msgEl && msgEl.textContent || '').trim()
-          var file = fileEl && fileEl.textContent && fileEl.textContent.trim()
-          if (msg) report(msg.slice(0, 2000), file || 'vite:overlay')
-        } catch(e) {}
+  <!-- التحسين -->
+  <section id="scr-enhance" class="screen">
+    <div class="stepTitle">تحسين الصورة</div>
+    <canvas id="enhCanvas"></canvas>
+    <div class="seg" id="modeSeg">
+      <button data-mode="color">ألوان</button>
+      <button data-mode="doc" class="on">مستند</button>
+      <button data-mode="bw">أبيض وأسود</button>
+    </div>
+    <label class="slider">السطوع <input type="range" id="bright" min="60" max="150" value="100"></label>
+    <label class="slider">التباين <input type="range" id="contrast" min="60" max="180" value="115"></label>
+    <div class="row">
+      <button class="btn secondary" id="rotateBtn">⟳ تدوير 90°</button>
+      <button class="btn" id="enhDoneBtn">تمام، كمّل</button>
+    </div>
+  </section>
+
+  <!-- مراجعة الصفحات / الناتج -->
+  <section id="scr-review" class="screen">
+    <div class="stepTitle" id="reviewTitle">الصفحات</div>
+    <img id="combinedPreview" alt="" style="display:none">
+    <div id="pagesList" style="display:flex;flex-direction:column;gap:10px"></div>
+    <button class="btn secondary" id="addPageBtn">➕ إضافة صفحة</button>
+    <div class="row">
+      <button class="btn" id="exportPdfBtn">حفظ PDF</button>
+      <button class="btn secondary" id="exportImgBtn">حفظ صور</button>
+    </div>
+    <button class="btn secondary" id="shareBtn" style="display:none">مشاركة</button>
+    <button class="btn ghost" id="saveLibBtn">حفظ في المكتبة</button>
+  </section>
+
+  <!-- المكتبة -->
+  <section id="scr-library" class="screen">
+    <div class="stepTitle">المكتبة</div>
+    <div id="libList" style="display:flex;flex-direction:column;gap:10px"></div>
+  </section>
+</main>
+
+<footer>ورقة صافية — نسخة نظيفة بسيطة</footer>
+<div id="toast"></div>
+
+<script>
+"use strict";
+/* ============================================================
+   ورقة صافية — ماسح مستندات وبطاقات في ملف واحد
+   من غير مكتبات خارجية. التخزين على الجهاز (IndexedDB).
+   ============================================================ */
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+/* ---------- حالة التطبيق ---------- */
+const S = {
+  mode: "doc",          // doc | card
+  pages: [],            // [{dataUrl,w,h,kind}] kind: page|front|back
+  rawImg: null,         // HTMLImageElement للصورة الملتقطة
+  corners: null,        // [{x,y}×4] نسب 0..1 (TL,TR,BR,BL)
+  warped: null,         // canvas بعد القص
+  enh: { mode: "doc", bright: 100, contrast: 115, rotate: 0 },
+  libId: null,          // لو فاتحين من المكتبة
+  screen: "home",
+  history: [],
+};
+
+function show(name, push = true) {
+  if (push && S.screen !== name) S.history.push(S.screen);
+  S.screen = name;
+  $$(".screen").forEach((el) => el.classList.toggle("active", el.id === "scr-" + name));
+  $("#backBtn").style.display = name === "home" ? "none" : "block";
+  if (name !== "capture") stopCamera();
+  window.scrollTo(0, 0);
+}
+$("#backBtn").addEventListener("click", () => {
+  const prev = S.history.pop() || "home";
+  show(prev, false);
+  if (prev === "capture") startCamera();
+});
+
+/* ---------- الكاميرا ---------- */
+let stream = null, torchOn = false;
+async function startCamera() {
+  stopCamera();
+  const msg = $("#camMsg");
+  msg.style.display = "none";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    camError("المتصفح ده مش بيدعم الكاميرا هنا. اختار صورة من المعرض بدل كده.");
+    return;
+  }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1920 } },
+      audio: false,
+    });
+    const v = $("#camVideo");
+    v.srcObject = stream;
+    await v.play().catch(() => {});
+    const track = stream.getVideoTracks()[0];
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    $("#torchBtn").style.display = caps.torch ? "block" : "none";
+    torchOn = false;
+  } catch (e) {
+    camError("مش قادرين نفتح الكاميرا. اتأكد إنك سامح للموقع باستخدامها، أو اختار صورة من المعرض.");
+  }
+}
+function camError(text) {
+  const msg = $("#camMsg");
+  msg.textContent = text;
+  msg.style.display = "flex";
+  $("#torchBtn").style.display = "none";
+}
+function stopCamera() {
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  const v = $("#camVideo");
+  if (v) v.srcObject = null;
+}
+$("#torchBtn").addEventListener("click", async () => {
+  if (!stream) return;
+  torchOn = !torchOn;
+  try {
+    await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: torchOn }] });
+  } catch (e) { toast("الكشاف مش متاح على الجهاز ده"); }
+});
+$("#shutter").addEventListener("click", () => {
+  const v = $("#camVideo");
+  if (!stream || !v.videoWidth) { toast("الكاميرا لسه مش جاهزة"); return; }
+  const scale = Math.min(1, 2400 / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.round(v.videoWidth * scale);
+  c.height = Math.round(v.videoHeight * scale);
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  loadRaw(c.toDataURL("image/jpeg", 0.92));
+});
+function pickFromGallery() { $("#fileInput").click(); }
+$("#galleryBtn").addEventListener("click", pickFromGallery);
+$("#galleryBtn2").addEventListener("click", pickFromGallery);
+$("#fileInput").addEventListener("change", (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => {
+    const scale = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    loadRaw(c.toDataURL("image/jpeg", 0.92));
+  };
+  img.onerror = () => toast("مش قادرين نقرأ الصورة دي");
+  img.src = url;
+});
+function loadRaw(dataUrl) {
+  const img = new Image();
+  img.onload = () => {
+    S.rawImg = img;
+    stopCamera();
+    setupCorners(img);
+    show("corners");
+  };
+  img.src = dataUrl;
+}
+
+/* ---------- تعديل الحدود وقص المنظور ---------- */
+function defaultCorners(img) {
+  // حدود افتراضية داخل الصورة بهامش بسيط؛ للبطاقة نراعي نسبتها 85.6:54
+  const W = img.naturalWidth, H = img.naturalHeight;
+  if (S.mode === "card") {
+    const ratio = 85.6 / 54;
+    let w = W * 0.88, h = w / ratio;
+    if (h > H * 0.88) { h = H * 0.88; w = h * ratio; }
+    const x = (W - w) / 2 / W, y = (H - h) / 2 / H;
+    return [
+      { x, y }, { x: 1 - x, y }, { x: 1 - x, y: 1 - y }, { x, y: 1 - y },
+    ];
+  }
+  const m = 0.06;
+  return [
+    { x: m, y: m }, { x: 1 - m, y: m }, { x: 1 - m, y: 1 - m }, { x: m, y: 1 - m },
+  ];
+}
+function setupCorners(img) {
+  S.corners = defaultCorners(img);
+  const el = $("#cornerImg");
+  el.src = img.src;
+  const wrap = $("#cornerWrap");
+  wrap.querySelectorAll(".handle").forEach((h) => h.remove());
+  S.corners.forEach((p, i) => {
+    const h = document.createElement("div");
+    h.className = "handle";
+    h.dataset.i = i;
+    wrap.appendChild(h);
+    h.addEventListener("pointerdown", (e) => {
+      h.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const r = wrap.getBoundingClientRect();
+        p.x = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
+        p.y = Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height));
+        drawCorners();
+      };
+      const up = () => {
+        h.removeEventListener("pointermove", move);
+        h.removeEventListener("pointerup", up);
+      };
+      h.addEventListener("pointermove", move);
+      h.addEventListener("pointerup", up);
+    });
+  });
+  requestAnimationFrame(drawCorners);
+}
+function drawCorners() {
+  const wrap = $("#cornerWrap");
+  const W = wrap.clientWidth, H = wrap.clientHeight;
+  if (!W || !H) return;
+  const svg = $("#cornerSvg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  $("#cornerPoly").setAttribute("points",
+    S.corners.map((p) => `${p.x * W},${p.y * H}`).join(" "));
+  wrap.querySelectorAll(".handle").forEach((h) => {
+    const p = S.corners[Number(h.dataset.i)];
+    h.style.left = p.x * W + "px";
+    h.style.top = p.y * H + "px";
+  });
+}
+window.addEventListener("resize", () => { if (S.screen === "corners") drawCorners(); });
+
+// تحويل أفيني من 3 نقط لنقط مقابلة
+function affineFromTriangles(s, d) {
+  const [s0, s1, s2] = s, [d0, d1, d2] = d;
+  const den = (s1.x - s0.x) * (s2.y - s0.y) - (s2.x - s0.x) * (s1.y - s0.y);
+  if (Math.abs(den) < 1e-9) return null;
+  const a = ((d1.x - d0.x) * (s2.y - s0.y) - (d2.x - d0.x) * (s1.y - s0.y)) / den;
+  const b = ((d1.y - d0.y) * (s2.y - s0.y) - (d2.y - d0.y) * (s1.y - s0.y)) / den;
+  const c = ((d2.x - d0.x) * (s1.x - s0.x) - (d1.x - d0.x) * (s2.x - s0.x)) / den;
+  const dd = ((d2.y - d0.y) * (s1.x - s0.x) - (d1.y - d0.y) * (s2.x - s0.x)) / den;
+  return { a, b, c, d: dd, e: d0.x - a * s0.x - c * s0.y, f: d0.y - b * s0.x - dd * s0.y };
+}
+function drawTriangle(ctx, img, s, d) {
+  const m = affineFromTriangles(s, d);
+  if (!m) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(d[0].x, d[0].y); ctx.lineTo(d[1].x, d[1].y); ctx.lineTo(d[2].x, d[2].y);
+  ctx.closePath(); ctx.clip();
+  ctx.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
+  ctx.drawImage(img, 0, 0);
+  ctx.restore();
+}
+// قص المنظور: تقسيم الرباعي لشبكة مثلثات صغيرة
+function warpPerspective(img, cornersNorm, outW, outH) {
+  const W = img.naturalWidth, H = img.naturalHeight;
+  const q = cornersNorm.map((p) => ({ x: p.x * W, y: p.y * H }));
+  const out = document.createElement("canvas");
+  out.width = outW; out.height = outH;
+  const ctx = out.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, outW, outH);
+  const N = 28;
+  const srcPt = (u, v) => {
+    const top = { x: q[0].x + (q[1].x - q[0].x) * u, y: q[0].y + (q[1].y - q[0].y) * u };
+    const bot = { x: q[3].x + (q[2].x - q[3].x) * u, y: q[3].y + (q[2].y - q[3].y) * u };
+    return { x: top.x + (bot.x - top.x) * v, y: top.y + (bot.y - top.y) * v };
+  };
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const u0 = i / N, u1 = (i + 1) / N, v0 = j / N, v1 = (j + 1) / N;
+      const s00 = srcPt(u0, v0), s10 = srcPt(u1, v0), s01 = srcPt(u0, v1), s11 = srcPt(u1, v1);
+      const d00 = { x: u0 * outW, y: v0 * outH }, d10 = { x: u1 * outW, y: v0 * outH };
+      const d01 = { x: u0 * outW, y: v1 * outH }, d11 = { x: u1 * outW, y: v1 * outH };
+      drawTriangle(ctx, img, [s00, s10, s11], [d00, d10, d11]);
+      drawTriangle(ctx, img, [s00, s11, s01], [d00, d11, d01]);
+    }
+  }
+  return out;
+}
+function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+$("#cropBtn").addEventListener("click", () => {
+  const img = S.rawImg, W = img.naturalWidth, H = img.naturalHeight;
+  const q = S.corners.map((p) => ({ x: p.x * W, y: p.y * H }));
+  let outW, outH;
+  if (S.mode === "card") { outW = 1284; outH = Math.round(1284 * 54 / 85.6); }
+  else {
+    outW = Math.round(Math.min(1600, Math.max(dist(q[0], q[1]), dist(q[3], q[2]))));
+    outH = Math.round(outW * Math.max(dist(q[0], q[3]), dist(q[1], q[2])) /
+      Math.max(dist(q[0], q[1]), dist(q[3], q[2])));
+    outH = Math.min(outH, 2400);
+  }
+  S.warped = warpPerspective(img, S.corners, outW, outH);
+  openEnhance();
+});
+$("#noCropBtn").addEventListener("click", () => {
+  const img = S.rawImg;
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  c.getContext("2d").drawImage(img, 0, 0);
+  S.warped = c;
+  openEnhance();
+});
+
+/* ---------- التحسين ---------- */
+function openEnhance() {
+  S.enh = { mode: S.mode === "card" ? "color" : "doc", bright: 100, contrast: 115, rotate: 0 };
+  $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === S.enh.mode));
+  $("#bright").value = 100; $("#contrast").value = 115;
+  renderEnhance();
+  show("enhance");
+}
+function enhancedCanvas() {
+  const src = S.warped, rot = S.enh.rotate % 180 !== 0;
+  const out = document.createElement("canvas");
+  out.width = rot ? src.height : src.width;
+  out.height = rot ? src.width : src.height;
+  const ctx = out.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height);
+  ctx.save();
+  ctx.translate(out.width / 2, out.height / 2);
+  ctx.rotate(S.enh.rotate * Math.PI / 180);
+  const gray = S.enh.mode === "color" ? 0 : 1;
+  ctx.filter = `brightness(${S.enh.bright}%) contrast(${S.enh.contrast}%) grayscale(${gray})`;
+  ctx.drawImage(src, -src.width / 2, -src.height / 2);
+  ctx.restore();
+  if (S.enh.mode === "bw") {
+    const id = ctx.getImageData(0, 0, out.width, out.height);
+    const d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = d[i] > 160 ? 255 : 0;
+      d[i] = d[i + 1] = d[i + 2] = v;
+    }
+    ctx.putImageData(id, 0, 0);
+  }
+  return out;
+}
+function renderEnhance() {
+  const c = enhancedCanvas();
+  const prev = $("#enhCanvas");
+  prev.width = c.width; prev.height = c.height;
+  prev.getContext("2d").drawImage(c, 0, 0);
+}
+$$("#modeSeg button").forEach((b) => b.addEventListener("click", () => {
+  S.enh.mode = b.dataset.mode;
+  $$("#modeSeg button").forEach((x) => x.classList.toggle("on", x === b));
+  renderEnhance();
+}));
+$("#bright").addEventListener("input", (e) => { S.enh.bright = Number(e.target.value); renderEnhance(); });
+$("#contrast").addEventListener("input", (e) => { S.enh.contrast = Number(e.target.value); renderEnhance(); });
+$("#rotateBtn").addEventListener("click", () => { S.enh.rotate = (S.enh.rotate + 90) % 360; renderEnhance(); });
+$("#enhDoneBtn").addEventListener("click", () => {
+  const c = enhancedCanvas();
+  const kind = S.mode === "card" ? (S.pages.length === 0 ? "front" : "back") : "page";
+  S.pages.push({ dataUrl: c.toDataURL("image/jpeg", 0.9), w: c.width, h: c.height, kind });
+  S.warped = null; S.rawImg = null;
+  if (S.mode === "card" && S.pages.length === 1) {
+    $("#capTitle").textContent = "صوّر ضهر البطاقة";
+    toast("تمام، دلوقتي صوّر الضهر");
+    show("capture");
+    startCamera();
+  } else {
+    openReview();
+  }
+});
+
+
+/* ---------- توليد PDF يدويًا (تضمين JPEG) ---------- */
+//__PDF_START__
+// يبني PDF من صفحات: [{w,h,images:[{jpeg:Uint8Array,iw,ih,x,y,w,h}],guides:[{x,y,w,h}]}]
+// الإحداثيات بالنقطة (pt) من أسفل يسار الصفحة كما في مواصفة PDF.
+function buildPdf(pages) {
+  const enc = new TextEncoder();
+  const chunks = [];
+  let length = 0;
+  const offsets = [0]; // offsets[objNum]
+  function push(data) {
+    const b = typeof data === "string" ? enc.encode(data) : data;
+    chunks.push(b); length += b.length;
+  }
+  function beginObj(num) { offsets[num] = length; push(num + " 0 obj\n"); }
+  // ترقيم الكائنات: 1=Catalog 2=Pages ثم لكل صفحة: Page, Contents, وصورها
+  let nextObj = 3;
+  const pageObjs = pages.map((p) => {
+    const o = { page: nextObj++, content: nextObj++, images: p.images.map(() => nextObj++) };
+    return o;
+  });
+  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  beginObj(1);
+  push("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  beginObj(2);
+  push("<< /Type /Pages /Kids [" + pageObjs.map((o) => o.page + " 0 R").join(" ") +
+       "] /Count " + pages.length + " >>\nendobj\n");
+  pages.forEach((p, pi) => {
+    const o = pageObjs[pi];
+    const xobjs = o.images.map((n, i) => "/Im" + i + " " + n + " 0 R").join(" ");
+    beginObj(o.page);
+    push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + p.w.toFixed(2) + " " + p.h.toFixed(2) +
+         "] /Resources << /XObject << " + xobjs + " >> >> /Contents " + o.content + " 0 R >>\nendobj\n");
+    let content = "";
+    p.images.forEach((im, i) => {
+      content += "q " + im.w.toFixed(2) + " 0 0 " + im.h.toFixed(2) + " " +
+                 im.x.toFixed(2) + " " + im.y.toFixed(2) + " cm /Im" + i + " Do Q\n";
+    });
+    (p.guides || []).forEach((g) => {
+      content += "0.75 g 0.5 w " + g.x.toFixed(2) + " " + g.y.toFixed(2) + " " +
+                 g.w.toFixed(2) + " " + g.h.toFixed(2) + " re S\n";
+    });
+    beginObj(o.content);
+    push("<< /Length " + enc.encode(content).length + " >>\nstream\n" + content + "endstream\nendobj\n");
+    p.images.forEach((im, i) => {
+      beginObj(o.images[i]);
+      push("<< /Type /XObject /Subtype /Image /Width " + im.iw + " /Height " + im.ih +
+           " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " +
+           im.jpeg.length + " >>\nstream\n");
+      push(im.jpeg);
+      push("\nendstream\nendobj\n");
+    });
+  });
+  const xrefPos = length;
+  const count = nextObj;
+  let xref = "xref\n0 " + count + "\n0000000000 65535 f \n";
+  for (let i = 1; i < count; i++) {
+    xref += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+  }
+  push(xref);
+  push("trailer\n<< /Size " + count + " /Root 1 0 R >>\nstartxref\n" + xrefPos + "\n%%EOF\n");
+  const out = new Uint8Array(length);
+  let pos = 0;
+  chunks.forEach((c) => { out.set(c, pos); pos += c.length; });
+  return out;
+}
+//__PDF_END__
+
+function dataUrlToBytes(dataUrl) {
+  const b64 = dataUrl.split(",")[1];
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+const A4 = { w: 595.28, h: 841.89 };
+function docPdfBytes(pages) {
+  const margin = 36;
+  return buildPdf(pages.map((p) => {
+    const scale = Math.min((A4.w - margin * 2) / p.w, (A4.h - margin * 2) / p.h);
+    const w = p.w * scale, h = p.h * scale;
+    return { w: A4.w, h: A4.h, images: [{
+      jpeg: dataUrlToBytes(p.dataUrl), iw: p.w, ih: p.h,
+      x: (A4.w - w) / 2, y: (A4.h - h) / 2, w, h,
+    }] };
+  }));
+}
+function cardPdfBytes(front, back) {
+  const mm = 72 / 25.4;
+  const cw = 85.6 * mm, ch = 54 * mm; // مقاس البطاقة الطبيعي
+  const x = (A4.w - cw) / 2;
+  const gap = 28;
+  const topY = A4.h - 110 - ch;         // الوش فوق
+  const backY = topY - gap - ch;        // والضهر تحته
+  const images = [{ jpeg: dataUrlToBytes(front.dataUrl), iw: front.w, ih: front.h, x, y: topY, w: cw, h: ch }];
+  const guides = [{ x, y: topY, w: cw, h: ch }];
+  if (back) {
+    images.push({ jpeg: dataUrlToBytes(back.dataUrl), iw: back.w, ih: back.h, x, y: backY, w: cw, h: ch });
+    guides.push({ x, y: backY, w: cw, h: ch });
+  }
+  return buildPdf([{ w: A4.w, h: A4.h, images, guides }]);
+}
+function combinedCardCanvas(front, back) {
+  const W = 1284, H = Math.round(W * 54 / 85.6), pad = 36;
+  const c = document.createElement("canvas");
+  c.width = W + pad * 2;
+  c.height = back ? H * 2 + pad * 3 : H + pad * 2;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  return new Promise((resolve) => {
+    const f = new Image();
+    f.onload = () => {
+      ctx.drawImage(f, pad, pad, W, H);
+      if (!back) return resolve(c);
+      const b = new Image();
+      b.onload = () => { ctx.drawImage(b, pad, pad * 2 + H, W, H); resolve(c); };
+      b.src = back.dataUrl;
+    };
+    f.src = front.dataUrl;
+  });
+}
+
+/* ---------- مراجعة وتصدير ---------- */
+function openReview() {
+  const isCard = S.mode === "card";
+  $("#reviewTitle").textContent = isCard ? "البطاقة جاهزة" : "صفحات المستند (" + S.pages.length + ")";
+  $("#addPageBtn").style.display = isCard ? "none" : "block";
+  $("#exportImgBtn").textContent = isCard ? "حفظ صورة مجمعة" : "حفظ صور";
+  $("#shareBtn").style.display = navigator.share ? "block" : "none";
+  const prev = $("#combinedPreview");
+  if (isCard && S.pages.length) {
+    combinedCardCanvas(S.pages[0], S.pages[1]).then((c) => {
+      prev.src = c.toDataURL("image/jpeg", 0.9);
+      prev.style.display = "block";
+    });
+  } else prev.style.display = "none";
+  renderPagesList();
+  show("review");
+}
+function renderPagesList() {
+  const list = $("#pagesList");
+  list.innerHTML = "";
+  S.pages.forEach((p, i) => {
+    const div = document.createElement("div");
+    div.className = "pageItem";
+    const label = p.kind === "front" ? "وش البطاقة" : p.kind === "back" ? "ضهر البطاقة" : "صفحة " + (i + 1);
+    div.innerHTML = `<img src="${p.dataUrl}" alt="">
+      <div class="meta"><div class="name">${label}</div>
+      <div class="date">${p.w}×${p.h}</div></div>`;
+    if (S.mode === "doc") {
+      const up = mkIcon("⬆", () => movePage(i, -1));
+      const dn = mkIcon("⬇", () => movePage(i, 1));
+      up.disabled = i === 0; dn.disabled = i === S.pages.length - 1;
+      div.append(up, dn);
+    }
+    div.appendChild(mkIcon("🗑", () => {
+      S.pages.splice(i, 1);
+      if (!S.pages.length) { show("home", false); S.history = []; }
+      else openReview();
+    }));
+    list.appendChild(div);
+  });
+}
+function mkIcon(text, fn) {
+  const b = document.createElement("button");
+  b.className = "iconBtn"; b.textContent = text;
+  b.addEventListener("click", fn);
+  return b;
+}
+function movePage(i, dir) {
+  const j = i + dir;
+  if (j < 0 || j >= S.pages.length) return;
+  [S.pages[i], S.pages[j]] = [S.pages[j], S.pages[i]];
+  renderPagesList();
+}
+$("#addPageBtn").addEventListener("click", () => {
+  $("#capTitle").textContent = "صوّر صفحة جديدة";
+  show("capture");
+  startCamera();
+});
+function stampName(base) {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${base}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+function downloadBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+function currentPdf() {
+  if (S.mode === "card") return { bytes: cardPdfBytes(S.pages[0], S.pages[1]), name: stampName("بطاقة") + ".pdf" };
+  return { bytes: docPdfBytes(S.pages), name: stampName("مستند") + ".pdf" };
+}
+$("#exportPdfBtn").addEventListener("click", () => {
+  if (!S.pages.length) return;
+  const { bytes, name } = currentPdf();
+  downloadBlob(new Blob([bytes], { type: "application/pdf" }), name);
+  toast("اتحفظ الـ PDF");
+});
+$("#exportImgBtn").addEventListener("click", async () => {
+  if (!S.pages.length) return;
+  if (S.mode === "card") {
+    const c = await combinedCardCanvas(S.pages[0], S.pages[1]);
+    c.toBlob((b) => { downloadBlob(b, stampName("بطاقة") + ".jpg"); toast("اتحفظت الصورة المجمعة"); }, "image/jpeg", 0.92);
+  } else {
+    S.pages.forEach((p, i) => {
+      setTimeout(() => downloadBlob(new Blob([dataUrlToBytes(p.dataUrl)], { type: "image/jpeg" }),
+        stampName("مستند") + "-صفحة" + (i + 1) + ".jpg"), i * 450);
+    });
+    toast("بيتحفظ " + S.pages.length + " صورة");
+  }
+});
+$("#shareBtn").addEventListener("click", async () => {
+  if (!S.pages.length) return;
+  const { bytes, name } = currentPdf();
+  const file = new File([bytes], name, { type: "application/pdf" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+    } else toast("المشاركة بالملفات مش متاحة هنا، احفظ الـ PDF وابعه يدوي");
+  } catch (e) { /* المستخدم لغى */ }
+});
+
+
+/* ---------- المكتبة (IndexedDB على الجهاز) ---------- */
+function idb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("waraqa-safiya", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("docs", { keyPath: "id" });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbOp(mode, fn) {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("docs", mode);
+    const req = fn(tx.objectStore("docs"));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => db.close();
+  });
+}
+const libAll = () => idbOp("readonly", (s) => s.getAll());
+const libPut = (doc) => idbOp("readwrite", (s) => s.put(doc));
+const libDel = (id) => idbOp("readwrite", (s) => s.delete(id));
+
+$("#saveLibBtn").addEventListener("click", async () => {
+  if (!S.pages.length) return;
+  const now = new Date();
+  const doc = {
+    id: S.libId || "d" + now.getTime(),
+    name: (S.mode === "card" ? "بطاقة " : "مستند ") +
+      now.toLocaleDateString("ar-EG") + " " + now.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" }),
+    date: now.getTime(),
+    mode: S.mode,
+    pages: S.pages,
+  };
+  try {
+    await libPut(doc);
+    S.libId = doc.id;
+    toast("اتحفظ في المكتبة");
+  } catch (e) { toast("مش قادرين نحفظ، مساحة الجهاز ممكن تكون مليانة"); }
+});
+async function openLibrary() {
+  show("library");
+  const list = $("#libList");
+  list.innerHTML = "<div class='empty'>جاري التحميل…</div>";
+  let docs = [];
+  try { docs = (await libAll()).sort((a, b) => b.date - a.date); }
+  catch (e) { list.innerHTML = "<div class='empty'>مش قادرين نفتح المكتبة على الجهاز ده</div>"; return; }
+  if (!docs.length) {
+    list.innerHTML = "<div class='empty'>المكتبة فاضية لسه.<br>امسح مستند أو بطاقة واحفظه هنا.</div>";
+    return;
+  }
+  list.innerHTML = "";
+  docs.forEach((doc) => {
+    const div = document.createElement("div");
+    div.className = "pageItem";
+    const thumb = doc.pages[0] ? doc.pages[0].dataUrl : "";
+    div.innerHTML = `<img src="${thumb}" alt="">
+      <div class="meta"><div class="name"></div>
+      <div class="date">${doc.mode === "card" ? "بطاقة" : doc.pages.length + " صفحة"} •
+      ${new Date(doc.date).toLocaleString("ar-EG")}</div></div>`;
+    div.querySelector(".name").textContent = doc.name;
+    div.appendChild(mkIcon("📂", () => {
+      S.mode = doc.mode;
+      S.pages = doc.pages;
+      S.libId = doc.id;
+      openReview();
+    }));
+    div.appendChild(mkIcon("✏️", async () => {
+      const name = prompt("اسم جديد:", doc.name);
+      if (name && name.trim()) { doc.name = name.trim(); await libPut(doc); openLibrary(); }
+    }));
+    div.appendChild(mkIcon("🗑", async () => {
+      if (confirm("حذف «" + doc.name + "» نهائيًا من الجهاز؟")) {
+        await libDel(doc.id);
+        openLibrary();
       }
-      function _watchOverlay(el) {
-        // shadowRoot may not be attached yet; poll briefly.
-        var tries = 0
-        var tick = function() {
-          if (el.shadowRoot && el.shadowRoot.textContent && el.shadowRoot.textContent.length) _reportOverlay(el)
-          else if (tries++ < 20) setTimeout(tick, 50)
-        }
-        tick()
-      }
-      try {
-        new MutationObserver(function(muts) {
-          for (var i = 0; i < muts.length; i++) {
-            var added = muts[i].addedNodes
-            for (var j = 0; j < added.length; j++) {
-              var n = added[j]
-              if (n && n.nodeType === 1 && String(n.tagName).toLowerCase() === 'vite-error-overlay') _watchOverlay(n)
-            }
-          }
-        }).observe(document.documentElement, { childList: true, subtree: true })
-      } catch(e) {}
+    }));
+    list.appendChild(div);
+  });
+}
 
-      var _origError = console.error
-      console.error = function() {
-        var msg = ''
-        try {
-          var parts = []
-          for (var i = 0; i < arguments.length; i++) parts.push(String(arguments[i]))
-          msg = parts.join(' ')
-        } catch (e) { /* unstringifiable arg (null-proto object, revoked proxy) — pass through below */ }
-        // HMR transport noise: keep it out of the error console too (a red
-        // "failed" line is what users screenshot), but stay findable at the
-        // verbose level for anyone actually debugging the preview plumbing.
-        if (NOISE_RE.test(msg.trim())) {
-          try { console.debug.apply(console, arguments) } catch (e) {}
-          return
-        }
-        _origError.apply(console, arguments)
-        if (msg.indexOf('Warning:') === 0) return
-        // [vite]-prefixed lines: keep actual errors (Pre-transform, Internal
-        // server error, Failed to resolve import, …), drop info/HMR spam.
-        var isVite = /^\[vite\]/i.test(msg)
-        if (isVite && !/error|failed|invalid|cannot/i.test(msg)) return
-        if (!isVite && /^\[\w+\]/.test(msg)) return
-        report(msg, 'console.error')
-      }
-    })()
-    </script>
-    <script>
-    // ── Google sign-in return — consumed BEFORE any module evaluates ──
-    // /auth/app-callback lands here with #wk_code=<one-time>&wk_to=<page>
-    // (or ?wk_auth_error=1#wk_to=<page> when the sign-in failed). The app's
-    // own modules evaluate before main.jsx's handler, and some normalise the
-    // address at module scope (a hand-rolled route restore, a stray-hash
-    // sanitiser) — that used to erase the one-time code (visitor comes back
-    // signed OUT → asked to sign in again → loop) or the page. So the shell
-    // consumes the fragment first, where nothing can run before it: stash the
-    // pair on window.__wkOAuth and put the page back in the address bar.
-    // main.jsx exchanges the code from the stash. Shape rule = safeReturnPath
-    // in src/lib/_oauth-return.js (root-anchored "/?…" / "/#…", ≤512, no C0).
-    ;(function() {
-      try {
-        var h = location.hash || ''
-        if (!/(^#|&)wk_(code|to)=/.test(h)) return
-        var p = new URLSearchParams(h.slice(1))
-        var code = p.get('wk_code') || null
-        var to = p.get('wk_to')
-        var ok = typeof to === 'string' && to.length <= 512 && to.charAt(0) === '/'
-          && (to.charAt(1) === '?' || to.charAt(1) === '#') && !/[\u0000-\u001f\u007f]/.test(to)
-        window.__wkOAuth = { code: code, to: ok ? to : null }
-        history.replaceState(null, '', ok ? to : location.pathname + location.search)
-      } catch (e) { /* main.jsx falls back to reading the fragment itself */ }
-    })()
-    </script>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+/* ---------- البداية ---------- */
+function startFlow(mode) {
+  S.mode = mode;
+  S.pages = [];
+  S.libId = null;
+  S.history = [];
+  $("#capTitle").textContent = mode === "card" ? "صوّر وش البطاقة" : "صوّر المستند";
+  show("capture", false);
+  S.history = ["home"];
+  startCamera();
+}
+$("#btnDoc").addEventListener("click", () => startFlow("doc"));
+$("#btnCard").addEventListener("click", () => startFlow("card"));
+$("#btnLib").addEventListener("click", () => { S.history = ["home"]; openLibrary(); });
+
+</script>
+<script>
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+</script>
+</body>
 </html>
