@@ -15,18 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - run: npm ci
-      - run: npx vite build
-        env:
-          VITE_BASE: /${{ github.event.repository.name }}/
-          VITE_API_BASE: https://ugubqozfhyfghcmrkpnj.supabase.co/functions/v1/appapi
-          VITE_PROJECT_ID: 6d4d1e78-c1b6-440f-abc0-dcc0a8407a50
-          VITE_SUPABASE_URL: https://ugubqozfhyfghcmrkpnj.supabase.co
-          VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVndWJxb3pmaHlmZ2hjbXJrcG5qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczMzQ5MDYsImV4cCI6MjExMjkxMDkwNn0.qN89BMknlZ43xkkkBYX85HiWN-2VuB7TsgZFQcPeMZU
-          VITE_CREDENTIALS_FRAME: '0'
+      - run: |
+          mkdir -p dist
+          cp index.html dist/
+          cp public/manifest.json public/sw.js public/icons-192.png public/icons-512.png public/icons-maskable-512.png public/apple-touch-icon.png dist/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
